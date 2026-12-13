@@ -13,6 +13,7 @@ use App\Http\Controllers\PurchaseOrderController;
 use App\Http\Controllers\PermintaanPembelianController;
 use App\Http\Controllers\PenerimaanBarangController;
 use App\Http\Controllers\StokBarangController;
+use App\Http\Controllers\PersediaanRusakController;
 use App\Http\Controllers\KartuStokController;
 use App\Http\Controllers\MutasiGudangController;
 use App\Http\Controllers\StockOpnameController;
@@ -36,6 +37,7 @@ use App\Http\Controllers\RekonsiliasiBankController;
 use App\Http\Controllers\ImportRekeningKoranController;
 use App\Http\Controllers\CustomerController;
 use App\Http\Controllers\PenjualanController;
+use App\Http\Controllers\SuratJalanController;
 use App\Http\Controllers\InvoicePenjualanController;
 use App\Http\Controllers\PembayaranPenjualanController;
 use App\Http\Controllers\ReturPenjualanController;
@@ -294,6 +296,42 @@ Route::middleware(['auth', 'user.active', 'module.access'])->group(function () {
         'penjualan',
         PenjualanController::class
     );
+
+
+    /*
+    |--------------------------------------------------------------------------
+    | PENGIRIMAN / SURAT JALAN
+    |--------------------------------------------------------------------------
+    */
+
+    Route::get(
+        'surat-jalan/{suratJalan}/pdf',
+        [
+            SuratJalanController::class,
+            'pdf',
+        ]
+    )->name('surat-jalan.pdf');
+
+    Route::post(
+        'surat-jalan/{suratJalan}/konfirmasi',
+        [
+            SuratJalanController::class,
+            'konfirmasi',
+        ]
+    )->name('surat-jalan.konfirmasi');
+
+    Route::post(
+        'surat-jalan/{suratJalan}/batal',
+        [
+            SuratJalanController::class,
+            'batal',
+        ]
+    )->name('surat-jalan.batal');
+
+    Route::resource(
+        'surat-jalan',
+        SuratJalanController::class
+    )->only(['index', 'create', 'store', 'show']);
 
 
     /*
@@ -649,6 +687,21 @@ Route::middleware(['auth', 'user.active', 'module.access'])->group(function () {
             'index',
         ]
     )->name('stok-barang.index');
+
+
+    /*
+    |--------------------------------------------------------------------------
+    | PERSEDIAAN RUSAK
+    |--------------------------------------------------------------------------
+    */
+
+    Route::get(
+        '/persediaan-rusak',
+        [
+            PersediaanRusakController::class,
+            'index',
+        ]
+    )->name('persediaan-rusak.index');
 
 
     /*

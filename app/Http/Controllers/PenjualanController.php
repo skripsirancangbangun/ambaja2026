@@ -47,9 +47,19 @@ class PenjualanController extends Controller
 
     public function create()
     {
-        $customers = Customer::where('is_active', true)->orderBy('nama_customer')->get();
-        $gudangs = Gudang::where('is_active', true)->orderBy('nama_gudang')->get();
-        $barangs = Barang::with(['stokGudangs'])->where('is_active', true)->orderBy('nama_barang')->get();
+        $customers = Customer::where('is_active', true)
+            ->orderBy('nama_customer')
+            ->get(['id', 'kode_customer', 'nama_customer', 'telepon', 'kota', 'alamat', 'limit_piutang']);
+        $gudangs = Gudang::where('is_active', true)->orderBy('nama_gudang')->get(['id', 'nama_gudang']);
+        $barangs = Barang::with([
+            'stokGudangs:id,barang_id,gudang_id,qty',
+            'kategori:id,nama_kategori',
+            'satuan:id,nama_satuan',
+            'suppliers:id,nama_supplier',
+        ])
+            ->where('is_active', true)
+            ->orderBy('nama_barang')
+            ->get(['id', 'kode_barang', 'nama_barang', 'kategori_barang_id', 'satuan_id', 'harga_jual', 'harga_beli_default']);
 
         $nomorPenjualan = app(\App\Services\SystemAccountingService::class)->generateDocumentNumber('SO');
 
@@ -131,8 +141,10 @@ class PenjualanController extends Controller
 
     public function show(Penjualan $penjualan)
     {
-        $penjualan->load(['customer', 'gudang', 'creator', 'items.barang.satuan', 'invoicePenjualans']);
-        return view('penjualan.show', compact('penjualan'));
+        $penjualan->load(['customer', 'gudang', 'creator', 'items.barang.satuan', 'items.barang.stokGudangs', 'invoicePenjualans']);
+        $stockStatus = $penjualan->evaluateStockAvailability();
+
+        return view('penjualan.show', compact('penjualan', 'stockStatus'));
     }
 
     public function edit(Penjualan $penjualan)
@@ -153,9 +165,19 @@ class PenjualanController extends Controller
             ];
         });
 
-        $customers = Customer::where('is_active', true)->orderBy('nama_customer')->get();
-        $gudangs = Gudang::where('is_active', true)->orderBy('nama_gudang')->get();
-        $barangs = Barang::with(['stokGudangs'])->where('is_active', true)->orderBy('nama_barang')->get();
+        $customers = Customer::where('is_active', true)
+            ->orderBy('nama_customer')
+            ->get(['id', 'kode_customer', 'nama_customer', 'telepon', 'kota', 'alamat', 'limit_piutang']);
+        $gudangs = Gudang::where('is_active', true)->orderBy('nama_gudang')->get(['id', 'nama_gudang']);
+        $barangs = Barang::with([
+            'stokGudangs:id,barang_id,gudang_id,qty',
+            'kategori:id,nama_kategori',
+            'satuan:id,nama_satuan',
+            'suppliers:id,nama_supplier',
+        ])
+            ->where('is_active', true)
+            ->orderBy('nama_barang')
+            ->get(['id', 'kode_barang', 'nama_barang', 'kategori_barang_id', 'satuan_id', 'harga_jual', 'harga_beli_default']);
 
         return view('penjualan.edit', compact('penjualan', 'customers', 'gudangs', 'barangs', 'initialItems'));
     }

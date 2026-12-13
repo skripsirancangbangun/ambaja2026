@@ -17,6 +17,8 @@ class MutasiStok extends Model
     public const TIPE_RETUR_KELUAR = 'RETUR_KELUAR';
 
     public const TIPE_PENJUALAN = 'PENJUALAN';
+    public const TIPE_SURAT_JALAN = 'SURAT_JALAN';
+    public const TIPE_KEMBALI_SURAT_JALAN = 'KEMBALI_SURAT_JALAN';
     public const TIPE_INVOICE_PENJUALAN = 'INVOICE_PENJUALAN';
     public const TIPE_RETUR_PENJUALAN = 'RETUR_PENJUALAN';
     public const TIPE_PEMBATALAN_INVOICE = 'PEMBATALAN_INVOICE';
@@ -61,6 +63,7 @@ class MutasiStok extends Model
             self::TIPE_MUTASI_MASUK,
             self::TIPE_RETUR_MASUK,
             self::TIPE_RETUR_PENJUALAN,
+            self::TIPE_KEMBALI_SURAT_JALAN,
             self::TIPE_PEMBATALAN_INVOICE,
             self::TIPE_PENYESUAIAN,
             self::TIPE_KONVERSI_MASUK,
@@ -74,6 +77,7 @@ class MutasiStok extends Model
             self::TIPE_MUTASI_KELUAR,
             self::TIPE_RETUR_KELUAR,
             self::TIPE_PENJUALAN,
+            self::TIPE_SURAT_JALAN,
             self::TIPE_INVOICE_PENJUALAN,
             self::TIPE_PENYESUAIAN,
             self::TIPE_KONVERSI_KELUAR,

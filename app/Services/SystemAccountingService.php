@@ -16,6 +16,7 @@ use App\Models\PengaturanAkun;
 use App\Models\PenutupanPeriode;
 use App\Models\ReturPembelian;
 use App\Models\ReturPenjualan;
+use App\Models\SuratJalan;
 use App\Models\TransferKasBank;
 use App\Models\UangKeluar;
 use App\Models\UangMasuk;
@@ -107,6 +108,32 @@ class SystemAccountingService
             : null;
     }
 
+    private function getBarangDalamPerjalananAccountId(): ?int
+    {
+        $akunId = $this->getSystemAccountId('AKUN_BARANG_DALAM_PERJALANAN');
+        if ($akunId) {
+            return (int) $akunId;
+        }
+
+        $akunId = Akun::query()->where('kode_akun', '1131')->value('id')
+            ?? Akun::query()->where('nama_akun', 'like', '%Barang dalam Perjalanan%')->value('id');
+
+        return $akunId ? (int) $akunId : null;
+    }
+
+    private function getBarangRusakAccountId(): ?int
+    {
+        $akunId = $this->getSystemAccountId('AKUN_BARANG_RUSAK');
+        if ($akunId) {
+            return (int) $akunId;
+        }
+
+        $akunId = Akun::query()->where('kode_akun', '1132')->value('id')
+            ?? Akun::query()->where('nama_akun', 'like', '%Barang Rusak%')->value('id');
+
+        return $akunId ? (int) $akunId : null;
+    }
+
     public function generateDocumentNumber(
         string $jenisDokumen,
         $tanggal = null
@@ -139,6 +166,18 @@ class SystemAccountingService
                 'prefix' => 'SO',
                 'model' => \App\Models\Penjualan::class,
                 'date_col' => 'tanggal_penjualan',
+            ],
+
+            'SJ' => [
+                'prefix' => 'SJ',
+                'model' => SuratJalan::class,
+                'date_col' => 'tanggal_kirim',
+            ],
+
+            'SURAT_JALAN' => [
+                'prefix' => 'SJ',
+                'model' => SuratJalan::class,
+                'date_col' => 'tanggal_kirim',
             ],
 
             'INV' => [
@@ -383,6 +422,7 @@ class SystemAccountingService
             'customer',
             'items',
             'rekeningKasBank.akun',
+            'suratJalan',
         ]);
 
         if (
@@ -523,17 +563,25 @@ class SystemAccountingService
             $totalHpp += $hpp;
         }
 
+        $pakaiSuratJalan = !empty($invoice->surat_jalan_id);
+
+        $akunKreditPersediaanId = $pakaiSuratJalan
+            ? $this->getBarangDalamPerjalananAccountId()
+            : $akunPersediaanId;
+
         if (
             $totalHpp > 0
             &&
             (
                 !$akunHppId
                 ||
-                !$akunPersediaanId
+                !$akunKreditPersediaanId
             )
         ) {
             throw new RuntimeException(
-                'Akun HPP atau Persediaan belum dikonfigurasi.'
+                $pakaiSuratJalan
+                    ? 'Akun HPP atau Barang dalam Perjalanan belum dikonfigurasi.'
+                    : 'Akun HPP atau Persediaan belum dikonfigurasi.'
             );
         }
 
@@ -721,7 +769,7 @@ class SystemAccountingService
                     $jurnal->id,
 
                 'akun_id' =>
-                    $akunPersediaanId,
+                    $akunKreditPersediaanId,
 
                 'debit' =>
                     0,
@@ -730,8 +778,12 @@ class SystemAccountingService
                     $totalHpp,
 
                 'keterangan' =>
-                    'Pengurangan persediaan '
-                    . $invoice->nomor_invoice,
+                    $pakaiSuratJalan
+                        ? 'Pengurangan barang dalam perjalanan '
+                            . $invoice->nomor_invoice
+                            . ($invoice->suratJalan ? ' (' . $invoice->suratJalan->nomor_surat_jalan . ')' : '')
+                        : 'Pengurangan persediaan '
+                            . $invoice->nomor_invoice,
             ]);
         }
 
@@ -3108,6 +3160,7 @@ class SystemAccountingService
             'customer',
             'rekeningKasBank.akun',
             'items',
+            'suratJalan',
         ]);
 
         $akunDebitId =
@@ -3244,17 +3297,25 @@ class SystemAccountingService
             $totalHpp += $hpp;
         }
 
+        $pakaiSuratJalan = !empty($invoice->surat_jalan_id);
+
+        $akunPembalikPersediaanId = $pakaiSuratJalan
+            ? $this->getBarangDalamPerjalananAccountId()
+            : $akunPersediaanId;
+
         if (
             $totalHpp > 0
             &&
             (
                 !$akunHppId
                 ||
-                !$akunPersediaanId
+                !$akunPembalikPersediaanId
             )
         ) {
             throw new RuntimeException(
-                'Akun HPP atau Persediaan belum dikonfigurasi.'
+                $pakaiSuratJalan
+                    ? 'Akun HPP atau Barang dalam Perjalanan belum dikonfigurasi.'
+                    : 'Akun HPP atau Persediaan belum dikonfigurasi.'
             );
         }
 
@@ -3385,7 +3446,7 @@ class SystemAccountingService
                     $jurnal->id,
 
                 'akun_id' =>
-                    $akunPersediaanId,
+                    $akunPembalikPersediaanId,
 
                 'debit' =>
                     $totalHpp,
@@ -3394,8 +3455,9 @@ class SystemAccountingService
                     0,
 
                 'keterangan' =>
-                    'Pengembalian Persediaan '
-                    . $invoice->nomor_invoice,
+                    $pakaiSuratJalan
+                        ? 'Pengembalian Barang dalam Perjalanan ' . $invoice->nomor_invoice
+                        : 'Pengembalian Persediaan ' . $invoice->nomor_invoice,
             ]);
         }
 
@@ -3595,6 +3657,211 @@ class SystemAccountingService
 
             'keterangan' =>
                 $keterangan,
+        ]);
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | JURNAL SURAT JALAN (BARANG DALAM PERJALANAN)
+    |--------------------------------------------------------------------------
+    */
+
+    public function autoJournalSuratJalan(SuratJalan $suratJalan): void
+    {
+        if ($this->isPeriodLocked($suratJalan->tanggal_kirim)) {
+            throw new RuntimeException('Periode accounting untuk tanggal kirim Surat Jalan sudah ditutup.');
+        }
+
+        $suratJalan->loadMissing(['customer', 'items']);
+
+        $totalHpp = round((float) $suratJalan->items->sum('total_hpp'), 2);
+        if ($totalHpp <= 0) {
+            return;
+        }
+
+        $akunPerjalananId = $this->getBarangDalamPerjalananAccountId();
+        $akunPersediaanId = $this->getSystemAccountId('AKUN_PERSEDIAAN');
+
+        if (!$akunPerjalananId || !$akunPersediaanId) {
+            throw new RuntimeException('Akun Barang dalam Perjalanan atau Persediaan belum dikonfigurasi.');
+        }
+
+        Jurnal::query()
+            ->where('referensi_type', 'SURAT_JALAN')
+            ->where('referensi_id', $suratJalan->id)
+            ->delete();
+
+        $jurnal = Jurnal::create([
+            'nomor_jurnal' => $this->generateDocumentNumber('JURNAL_UMUM', $suratJalan->tanggal_kirim),
+            'tanggal' => $suratJalan->tanggal_kirim,
+            'keterangan' => 'Pengiriman Barang ' . $suratJalan->nomor_surat_jalan . ' - ' . ($suratJalan->customer?->nama_customer ?? 'Customer'),
+            'is_system_generated' => true,
+            'referensi_type' => 'SURAT_JALAN',
+            'referensi_id' => $suratJalan->id,
+            'total_debit' => $totalHpp,
+            'total_kredit' => $totalHpp,
+            'is_posted' => true,
+            'created_by' => auth()->id() ?? $suratJalan->created_by,
+        ]);
+
+        JurnalDetail::create([
+            'jurnal_id' => $jurnal->id,
+            'akun_id' => $akunPerjalananId,
+            'debit' => $totalHpp,
+            'kredit' => 0,
+            'keterangan' => 'Barang dalam perjalanan ' . $suratJalan->nomor_surat_jalan,
+        ]);
+
+        JurnalDetail::create([
+            'jurnal_id' => $jurnal->id,
+            'akun_id' => $akunPersediaanId,
+            'debit' => 0,
+            'kredit' => $totalHpp,
+            'keterangan' => 'Pengeluaran persediaan gudang ' . $suratJalan->nomor_surat_jalan,
+        ]);
+    }
+
+    public function autoJournalKonfirmasiSuratJalan(SuratJalan $suratJalan): void
+    {
+        $tanggal = $suratJalan->tanggal_diterima ?? now();
+        if ($this->isPeriodLocked($tanggal)) {
+            throw new RuntimeException('Periode accounting untuk tanggal konfirmasi Surat Jalan sudah ditutup.');
+        }
+
+        $suratJalan->loadMissing(['customer', 'items.barang']);
+
+        $totalKembaliGudang = 0.0;
+        $totalBarangRusak = 0.0;
+
+        foreach ($suratJalan->items as $item) {
+            $qtyKembali = (float) $item->qty_kembali;
+            if ($qtyKembali <= 0) {
+                continue;
+            }
+
+            if (abs($qtyKembali - (float) $item->qty_dikirim) < 0.001) {
+                $nilaiKembali = round((float) $item->total_hpp, 2);
+            } else {
+                $nilaiKembali = round($qtyKembali * (float) $item->hpp_satuan, 2);
+            }
+
+            if ($item->perlakuan_kembali === \App\Models\SuratJalanItem::PERLAKUAN_BARANG_RUSAK) {
+                $totalBarangRusak += $nilaiKembali;
+            } else {
+                $totalKembaliGudang += $nilaiKembali;
+            }
+        }
+
+        $totalKembaliGudang = round($totalKembaliGudang, 2);
+        $totalBarangRusak = round($totalBarangRusak, 2);
+        $grandTotalKembali = round($totalKembaliGudang + $totalBarangRusak, 2);
+
+        if ($grandTotalKembali <= 0) {
+            return;
+        }
+
+        $akunPerjalananId = $this->getBarangDalamPerjalananAccountId();
+        $akunPersediaanId = $this->getSystemAccountId('AKUN_PERSEDIAAN');
+        $akunRusakId = $this->getBarangRusakAccountId();
+
+        if (!$akunPerjalananId) {
+            throw new RuntimeException('Akun Barang dalam Perjalanan belum dikonfigurasi.');
+        }
+        if ($totalKembaliGudang > 0 && !$akunPersediaanId) {
+            throw new RuntimeException('Akun Persediaan belum dikonfigurasi.');
+        }
+        if ($totalBarangRusak > 0 && !$akunRusakId) {
+            throw new RuntimeException('Akun Barang Rusak belum dikonfigurasi.');
+        }
+
+        $jurnal = Jurnal::create([
+            'nomor_jurnal' => $this->generateDocumentNumber('JURNAL_UMUM', $tanggal),
+            'tanggal' => Carbon::parse($tanggal)->format('Y-m-d'),
+            'keterangan' => 'Pengembalian / Barang Rusak Pengiriman ' . $suratJalan->nomor_surat_jalan . ' - ' . ($suratJalan->customer?->nama_customer ?? 'Customer'),
+            'is_system_generated' => true,
+            'referensi_type' => 'KONFIRMASI_SURAT_JALAN',
+            'referensi_id' => $suratJalan->id,
+            'total_debit' => $grandTotalKembali,
+            'total_kredit' => $grandTotalKembali,
+            'is_posted' => true,
+            'created_by' => auth()->id() ?? $suratJalan->confirmed_by,
+        ]);
+
+        if ($totalKembaliGudang > 0) {
+            JurnalDetail::create([
+                'jurnal_id' => $jurnal->id,
+                'akun_id' => $akunPersediaanId,
+                'debit' => $totalKembaliGudang,
+                'kredit' => 0,
+                'keterangan' => 'Barang kembali ke gudang dari ' . $suratJalan->nomor_surat_jalan,
+            ]);
+        }
+
+        if ($totalBarangRusak > 0) {
+            JurnalDetail::create([
+                'jurnal_id' => $jurnal->id,
+                'akun_id' => $akunRusakId,
+                'debit' => $totalBarangRusak,
+                'kredit' => 0,
+                'keterangan' => 'Barang rusak pengiriman ' . $suratJalan->nomor_surat_jalan,
+            ]);
+        }
+
+        JurnalDetail::create([
+            'jurnal_id' => $jurnal->id,
+            'akun_id' => $akunPerjalananId,
+            'debit' => 0,
+            'kredit' => $grandTotalKembali,
+            'keterangan' => 'Pengurangan barang dalam perjalanan (kembali/rusak) ' . $suratJalan->nomor_surat_jalan,
+        ]);
+    }
+
+    public function reverseSuratJalanJournal(SuratJalan $suratJalan, string $alasan): void
+    {
+        if ($this->isPeriodLocked($suratJalan->tanggal_kirim)) {
+            throw new RuntimeException('Periode accounting untuk tanggal Surat Jalan sudah ditutup.');
+        }
+
+        $suratJalan->loadMissing(['customer', 'items']);
+        $totalHpp = round((float) $suratJalan->items->sum('total_hpp'), 2);
+        if ($totalHpp <= 0) {
+            return;
+        }
+
+        $akunPerjalananId = $this->getBarangDalamPerjalananAccountId();
+        $akunPersediaanId = $this->getSystemAccountId('AKUN_PERSEDIAAN');
+
+        if (!$akunPerjalananId || !$akunPersediaanId) {
+            throw new RuntimeException('Akun Barang dalam Perjalanan atau Persediaan belum dikonfigurasi.');
+        }
+
+        $jurnal = Jurnal::create([
+            'nomor_jurnal' => $this->generateDocumentNumber('JURNAL_UMUM', now()),
+            'tanggal' => now()->format('Y-m-d'),
+            'keterangan' => 'Pembatalan Surat Jalan ' . $suratJalan->nomor_surat_jalan . ' (' . $alasan . ')',
+            'is_system_generated' => true,
+            'referensi_type' => 'PEMBATALAN_SURAT_JALAN',
+            'referensi_id' => $suratJalan->id,
+            'total_debit' => $totalHpp,
+            'total_kredit' => $totalHpp,
+            'is_posted' => true,
+            'created_by' => auth()->id(),
+        ]);
+
+        JurnalDetail::create([
+            'jurnal_id' => $jurnal->id,
+            'akun_id' => $akunPersediaanId,
+            'debit' => $totalHpp,
+            'kredit' => 0,
+            'keterangan' => 'Pengembalian persediaan pembatalan ' . $suratJalan->nomor_surat_jalan,
+        ]);
+
+        JurnalDetail::create([
+            'jurnal_id' => $jurnal->id,
+            'akun_id' => $akunPerjalananId,
+            'debit' => 0,
+            'kredit' => $totalHpp,
+            'keterangan' => 'Pembalik barang dalam perjalanan pembatalan ' . $suratJalan->nomor_surat_jalan,
         ]);
     }
 }

@@ -100,10 +100,13 @@ final class RolePermissions
         'supplier.' => 'suppliers',
 
         'penjualan.' => 'sales',
+        'surat-jalan.' => 'sales',
         'invoice-penjualan.' => 'sales',
         'pembayaran-penjualan.' => 'sales',
         'retur-penjualan.' => 'sales',
         'piutang.' => 'receivables',
+
+        'persediaan-rusak.' => 'inventory',
 
         'permintaan-pembelian.' => 'stock.requests',
 

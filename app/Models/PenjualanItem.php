@@ -11,6 +11,7 @@ class PenjualanItem extends Model
         'barang_id',
         'qty',
         'qty_terinvoice',
+        'qty_terkirim',
         'harga_satuan',
         'diskon',
         'subtotal',
@@ -20,6 +21,7 @@ class PenjualanItem extends Model
     protected $casts = [
         'qty' => 'decimal:2',
         'qty_terinvoice' => 'decimal:2',
+        'qty_terkirim' => 'decimal:2',
         'harga_satuan' => 'decimal:2',
         'diskon' => 'decimal:2',
         'subtotal' => 'decimal:2',

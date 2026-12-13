@@ -50,7 +50,7 @@
 
     {{-- PENJUALAN --}}
     @if($user?->canAccessModule('sales'))
-        <details class="group mb-1" {{ request()->routeIs(['penjualan.*', 'invoice-penjualan.*', 'pembayaran-penjualan.*', 'retur-penjualan.*']) ? 'open' : '' }}>
+        <details class="group mb-1" {{ request()->routeIs(['penjualan.*', 'surat-jalan.*', 'invoice-penjualan.*', 'pembayaran-penjualan.*', 'retur-penjualan.*']) ? 'open' : '' }}>
             <summary class="{{ $navSummaryClass }}">
                 <span class="flex items-center gap-3">
                     <x-icon name="shopping-cart" class="h-[18px] w-[18px] flex-shrink-0" />
@@ -61,6 +61,7 @@
 
             <div class="{{ $navChildrenClass }}">
                 <a href="{{ route('penjualan.index') }}" class="{{ $navLinkClass }} {{ request()->routeIs('penjualan.*') ? $navActiveClass : '' }}">Sales Order</a>
+                <a href="{{ route('surat-jalan.index') }}" class="{{ $navLinkClass }} {{ request()->routeIs('surat-jalan.*') ? $navActiveClass : '' }}">Pengiriman (Surat Jalan)</a>
                 <a href="{{ route('invoice-penjualan.index') }}" class="{{ $navLinkClass }} {{ request()->routeIs('invoice-penjualan.*') ? $navActiveClass : '' }}">Invoice Penjualan</a>
                 <a href="{{ route('pembayaran-penjualan.index') }}" class="{{ $navLinkClass }} {{ request()->routeIs('pembayaran-penjualan.*') ? $navActiveClass : '' }}">Penerimaan Pembayaran</a>
                 <a href="{{ route('retur-penjualan.index') }}" class="{{ $navLinkClass }} {{ request()->routeIs('retur-penjualan.*') ? $navActiveClass : '' }}">Retur Penjualan</a>
@@ -106,7 +107,7 @@
 
     {{-- PERSEDIAAN / GUDANG --}}
     @if($user?->canAccessModule('inventory'))
-        <details class="group mb-1" {{ request()->routeIs(['barang.*', 'kategori-barang.*', 'satuan.*', 'gudang.*', 'stok-barang.*', 'kartu-stok.*', 'mutasi-gudang.*', 'stock-opname.*', 'penyesuaian-stok.*', 'conversions.*', 'permintaan-pembelian.*']) ? 'open' : '' }}>
+        <details class="group mb-1" {{ request()->routeIs(['barang.*', 'kategori-barang.*', 'satuan.*', 'gudang.*', 'stok-barang.*', 'persediaan-rusak.*', 'kartu-stok.*', 'mutasi-gudang.*', 'stock-opname.*', 'penyesuaian-stok.*', 'conversions.*', 'permintaan-pembelian.*']) ? 'open' : '' }}>
             <summary class="{{ $navSummaryClass }}">
                 <span class="flex items-center gap-3">
                     <x-icon name="package" class="h-[18px] w-[18px] flex-shrink-0" />
@@ -124,6 +125,7 @@
                     <div class="my-1 border-t border-white/10"></div>
                 @endunless
                 <a href="{{ route('stok-barang.index') }}" class="{{ $navLinkClass }} {{ request()->routeIs('stok-barang.*') ? $navActiveClass : '' }}">Stok Barang</a>
+                <a href="{{ route('persediaan-rusak.index') }}" class="{{ $navLinkClass }} {{ request()->routeIs('persediaan-rusak.*') ? $navActiveClass : '' }}">Persediaan Rusak</a>
                 @if($user?->role === 'Gudang')
                     @php($unreadPurchaseRequestCount = $user->unreadNotifications()->where('type', \App\Notifications\PermintaanPembelianNotification::class)->count())
                     <a href="{{ route('permintaan-pembelian.index') }}" class="{{ $navLinkClass }} flex items-center justify-between {{ request()->routeIs('permintaan-pembelian.*') ? $navActiveClass : '' }}">

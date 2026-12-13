@@ -9,6 +9,7 @@ class InvoicePenjualan extends Model
     protected $fillable = [
         'nomor_invoice',
         'penjualan_id',
+        'surat_jalan_id',
         'customer_id',
         'gudang_id',
 
@@ -84,6 +85,14 @@ class InvoicePenjualan extends Model
     {
         return $this->belongsTo(
             Penjualan::class
+        );
+    }
+
+    public function suratJalan()
+    {
+        return $this->belongsTo(
+            SuratJalan::class,
+            'surat_jalan_id'
         );
     }
 

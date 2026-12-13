@@ -547,6 +547,31 @@
 
             @endif
 
+            @if($invoicePenjualan->suratJalan)
+
+                <div>
+
+                    <p
+                        class="text-xs font-medium uppercase text-slate-400"
+                    >
+                        Surat Jalan Terkait
+                    </p>
+
+                    <a
+                        href="{{ route(
+                            'surat-jalan.show',
+                            $invoicePenjualan->suratJalan
+                        ) }}"
+                        class="mt-1 inline-flex items-center gap-2 text-sm font-semibold text-[#0F8B8D] hover:underline"
+                    >
+                        <span>{{ $invoicePenjualan->suratJalan->nomor_surat_jalan }}</span>
+                        <span class="rounded-full bg-teal-50 px-2 py-0.5 text-[11px] font-medium text-[#0F8B8D]">{{ $invoicePenjualan->suratJalan->status }}</span>
+                    </a>
+
+                </div>
+
+            @endif
+
         </div>
 
 

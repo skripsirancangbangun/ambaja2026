@@ -65,18 +65,31 @@
             @endif
 
             @if(!in_array($penjualan->status, ['Selesai', 'Dibatalkan']))
-                <a
-                    href="{{ route('penjualan.edit', $penjualan) }}"
-                    class="rounded-xl bg-teal-50 px-4 py-2 text-sm font-medium text-[#15235F] transition hover:bg-teal-100"
-                >
-                    Edit
-                </a>
-                <a
-                    href="{{ route('invoice-penjualan.create', ['penjualan_id' => $penjualan->id]) }}"
-                    class="rounded-xl bg-[#15235F] px-4 py-2 text-sm font-medium text-white transition hover:bg-[#101b4d]"
-                >
-                    Terbitkan Invoice
-                </a>
+                @if($penjualan->status === 'Draft')
+                    <a
+                        href="{{ route('penjualan.edit', $penjualan) }}"
+                        class="rounded-xl bg-teal-50 px-4 py-2 text-sm font-medium text-[#15235F] transition hover:bg-teal-100"
+                    >
+                        Edit
+                    </a>
+                @endif
+                @if($stockStatus['can_create_invoice'] ?? false)
+                    <a
+                        href="{{ route('invoice-penjualan.create', ['penjualan_id' => $penjualan->id]) }}"
+                        class="rounded-xl bg-[#15235F] px-4 py-2 text-sm font-medium text-white transition hover:bg-[#101b4d]"
+                    >
+                        Terbitkan Invoice
+                    </a>
+                @else
+                    <button
+                        type="button"
+                        disabled
+                        title="{{ $stockStatus['reason'] ?? 'Stok barang belum mencukupi permintaan Sales Order.' }}"
+                        class="cursor-not-allowed rounded-xl border border-slate-200 bg-slate-100 px-4 py-2 text-sm font-medium text-slate-400"
+                    >
+                        Terbitkan Invoice (Stok Belum Cukup)
+                    </button>
+                @endif
             @endif
         </div>
     </div>
@@ -84,6 +97,16 @@
     @if(session('success'))
         <div class="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700">
             {{ session('success') }}
+        </div>
+    @endif
+
+    @if(!in_array($penjualan->status, ['Selesai', 'Dibatalkan']) && !($stockStatus['can_create_invoice'] ?? false))
+        <div class="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+            <div class="font-semibold">Pembuatan Invoice Belum Dapat Diaktifkan</div>
+            <p class="mt-1 text-xs leading-relaxed">
+                {{ $stockStatus['reason'] ?? 'Stok barang belum mencukupi permintaan pada Sales Order ini.' }}
+                Silakan lakukan penambahan stok melalui menu Pembelian / Penerimaan Barang terlebih dahulu.
+            </p>
         </div>
     @endif
 
@@ -137,7 +160,8 @@
                 <tr class="text-xs uppercase tracking-wide text-slate-400">
                     <th class="px-6 py-3 font-medium">No</th>
                     <th class="px-6 py-3 font-medium">Kode & Nama Barang</th>
-                    <th class="px-6 py-3 text-right font-medium">Qty</th>
+                    <th class="px-6 py-3 text-right font-medium">Qty SO</th>
+                    <th class="px-6 py-3 text-center font-medium">Stok Tersedia</th>
                     <th class="px-6 py-3 text-right font-medium">Harga Satuan</th>
                     <th class="px-6 py-3 text-right font-medium">Diskon</th>
                     <th class="px-6 py-3 text-right font-medium">Subtotal</th>
@@ -145,6 +169,11 @@
             </thead>
             <tbody class="divide-y divide-slate-100">
                 @foreach($penjualan->items as $index => $item)
+                    @php
+                        $itemStok = $stockStatus['items'][(int) $item->barang_id] ?? null;
+                        $stokAda = $itemStok['stok_tersedia'] ?? 0;
+                        $stokCukup = $itemStok['cukup'] ?? false;
+                    @endphp
                     <tr>
                         <td class="px-6 py-4 text-slate-500">{{ $index + 1 }}</td>
                         <td class="px-6 py-4">
@@ -153,6 +182,17 @@
                         </td>
                         <td class="px-6 py-4 text-right font-medium text-slate-700">
                             {{ number_format($item->qty, 0, ',', '.') }} {{ $item->barang->satuan->nama_satuan ?? '' }}
+                        </td>
+                        <td class="px-6 py-4 text-center">
+                            @if($stokCukup)
+                                <span class="inline-flex items-center rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-700">
+                                    {{ number_format($stokAda, 0, ',', '.') }} (Cukup)
+                                </span>
+                            @else
+                                <span class="inline-flex items-center rounded-full bg-rose-50 px-2.5 py-0.5 text-xs font-semibold text-rose-700">
+                                    {{ number_format($stokAda, 0, ',', '.') }} (Kurang)
+                                </span>
+                            @endif
                         </td>
                         <td class="px-6 py-4 text-right text-slate-700">
                             Rp {{ number_format($item->harga_satuan, 0, ',', '.') }}

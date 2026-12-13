@@ -199,6 +199,12 @@
                             <td><strong>Gudang:</strong></td>
                             <td>{{ $invoicePenjualan->gudang->nama_gudang ?? '-' }}</td>
                         </tr>
+                        @if($invoicePenjualan->suratJalan)
+                            <tr>
+                                <td><strong>No. Surat Jalan:</strong></td>
+                                <td class="font-mono">{{ $invoicePenjualan->suratJalan->nomor_surat_jalan }}</td>
+                            </tr>
+                        @endif
                         <tr>
                             <td><strong>Pembayaran:</strong></td>
                             <td>

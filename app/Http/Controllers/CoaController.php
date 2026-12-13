@@ -176,13 +176,18 @@ class CoaController extends Controller
     {
         $request->validate([
             'file' => 'required|mimes:xlsx,xls,csv|max:2048',
+            'import_mode' => 'nullable|in:skip_existing,update_unused',
         ]);
 
+        $importMode = $request->input('import_mode', 'skip_existing');
         $file = $request->file('file');
         $spreadsheet = \PhpOffice\PhpSpreadsheet\IOFactory::load($file->getRealPath());
         $rows = $spreadsheet->getActiveSheet()->toArray();
 
-        $imported = 0;
+        $created = 0;
+        $updated = 0;
+        $skippedExisting = 0;
+        $skippedHasJournal = 0;
         $canEditOpeningBalance = $this->accountingService->canEditOpeningBalance();
 
         foreach ($rows as $index => $row) {
@@ -201,29 +206,64 @@ class CoaController extends Controller
                 $saldoNormal = 'DEBIT';
             }
 
-            $data = [
+            $existingAkun = Akun::where('kode_akun', $kodeAkun)->first();
+
+            if ($existingAkun) {
+                if ($importMode === 'skip_existing') {
+                    $skippedExisting++;
+                    continue;
+                }
+
+                if ($existingAkun->jurnalDetails()->exists()) {
+                    $skippedHasJournal++;
+                    continue;
+                }
+
+                $updateData = [
+                    'nama_akun' => $namaAkun,
+                    'kategori_akun' => $kategoriAkun ?: $existingAkun->kategori_akun,
+                    'sub_kategori' => $subKategori ?: null,
+                    'saldo_normal' => $saldoNormal,
+                    'is_active' => true,
+                ];
+
+                if ($canEditOpeningBalance) {
+                    $updateData['saldo_awal'] = $saldoAwal;
+                }
+
+                $existingAkun->update($updateData);
+                $updated++;
+                continue;
+            }
+
+            $createData = [
+                'kode_akun' => $kodeAkun,
                 'nama_akun' => $namaAkun,
                 'kategori_akun' => $kategoriAkun ?: 'Aset',
                 'sub_kategori' => $subKategori ?: null,
                 'saldo_normal' => $saldoNormal,
+                'saldo_awal' => $canEditOpeningBalance ? $saldoAwal : 0,
                 'is_active' => true,
             ];
 
-            if ($canEditOpeningBalance) {
-                $data['saldo_awal'] = $saldoAwal;
-            }
-
-            Akun::updateOrCreate(
-                ['kode_akun' => $kodeAkun],
-                $data
-            );
-
-            $imported++;
+            Akun::create($createData);
+            $created++;
         }
 
-        $message = "Berhasil mengimpor {$imported} akun COA.";
+        $parts = ["{$created} akun baru ditambahkan"];
+        if ($updated > 0) {
+            $parts[] = "{$updated} akun diperbarui";
+        }
+        if ($skippedExisting > 0) {
+            $parts[] = "{$skippedExisting} akun dilewati (kode sudah ada)";
+        }
+        if ($skippedHasJournal > 0) {
+            $parts[] = "{$skippedHasJournal} akun dilewati (sudah memiliki transaksi jurnal)";
+        }
+
+        $message = "Import COA selesai: " . implode(', ', $parts) . ".";
         if (!$canEditOpeningBalance) {
-            $message .= " (Catatan: Saldo awal diabaikan karena sistem tidak sedang dalam Mode Migrasi Data).";
+            $message .= " (Catatan: Saldo awal diabaikan karena sistem sudah memiliki transaksi berjalan).";
         }
 
         return redirect()->back()->with('success', $message);

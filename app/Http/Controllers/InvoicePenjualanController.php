@@ -11,6 +11,7 @@ use App\Models\Penjualan;
 use App\Models\PenjualanItem;
 use App\Models\RekeningKasBank;
 use App\Models\StokGudang;
+use App\Models\SuratJalan;
 use App\Services\InventoryService;
 use App\Services\KasBankService;
 use App\Services\SystemAccountingService;
@@ -121,14 +122,22 @@ class InvoicePenjualanController extends Controller
             true
         )
             ->orderBy('nama_customer')
-            ->get();
+            ->get([
+                'id',
+                'kode_customer',
+                'nama_customer',
+                'telepon',
+                'kota',
+                'alamat',
+                'limit_piutang',
+            ]);
 
         $gudangs = Gudang::where(
             'is_active',
             true
         )
             ->orderBy('nama_gudang')
-            ->get();
+            ->get(['id', 'nama_gudang']);
 
         $rekeningKasBanks = RekeningKasBank::where(
             'is_active',
@@ -138,17 +147,25 @@ class InvoicePenjualanController extends Controller
             ->get();
 
         $barangs = Barang::with([
-            'stokGudangs',
-            'suppliers',
-            'satuan',
-            'kategori',
+            'stokGudangs:id,barang_id,gudang_id,qty',
+            'suppliers:id,nama_supplier',
+            'satuan:id,nama_satuan',
+            'kategori:id,nama_kategori',
         ])
             ->where(
                 'is_active',
                 true
             )
             ->orderBy('nama_barang')
-            ->get();
+            ->get([
+                'id',
+                'kode_barang',
+                'nama_barang',
+                'kategori_barang_id',
+                'satuan_id',
+                'harga_jual',
+                'harga_beli_default',
+            ]);
 
         $nomorInvoice = app(
             SystemAccountingService::class
@@ -161,12 +178,15 @@ class InvoicePenjualanController extends Controller
         */
 
         $penjualans = Penjualan::with([
-            'customer',
-            'items.barang',
+            'customer:id,kode_customer,nama_customer',
+            'gudang:id,nama_gudang',
+            'items.barang.stokGudangs:id,barang_id,gudang_id,qty',
+            'items.barang.satuan:id,nama_satuan',
         ])
             ->whereIn(
                 'status',
                 [
+                    'Draft',
                     'Dikonfirmasi',
                     'Diproses',
                 ]
@@ -180,17 +200,106 @@ class InvoicePenjualanController extends Controller
                 }
             )
             ->latest('tanggal_penjualan')
-            ->get();
+            ->get()
+            ->each(function ($so) {
+                $status = $so->evaluateStockAvailability();
+                $so->setAttribute('can_create_invoice', $status['can_create_invoice']);
+                $so->setAttribute('stock_reason', $status['reason']);
+            });
+
+        $suratJalans = SuratJalan::with([
+            'customer:id,kode_customer,nama_customer',
+            'gudang:id,nama_gudang',
+            'penjualan:id,nomor_penjualan,pajak_persen',
+            'items.barang.satuan:id,nama_satuan',
+        ])
+            ->whereIn('status', [
+                SuratJalan::STATUS_DALAM_PENGIRIMAN,
+                SuratJalan::STATUS_SAMPAI_TUJUAN,
+                SuratJalan::STATUS_TERKIRIM_SEBAGIAN,
+            ])
+            ->whereDoesntHave('activeInvoice')
+            ->latest('tanggal_kirim')
+            ->get()
+            ->filter(fn ($sj) => $sj->canBeInvoiced())
+            ->values()
+            ->each(function ($sj) {
+                $billableItems = $sj->items
+                    ->filter(fn ($item) => $item->getBillableQty() > 0)
+                    ->map(fn ($item) => [
+                        'barang_id' => $item->barang_id,
+                        'kode_barang' => $item->barang?->kode_barang,
+                        'nama_barang' => $item->barang?->nama_barang,
+                        'qty' => $item->getBillableQty(),
+                        'harga_satuan' => (float) ($item->harga_satuan > 0 ? $item->harga_satuan : ($item->barang?->harga_jual ?? 0)),
+                        'diskon' => (float) ($item->diskon ?? 0),
+                        'catatan' => $item->catatan ?? '',
+                    ])
+                    ->values();
+                $sj->setAttribute('billable_items', $billableItems);
+                $sj->setAttribute('can_be_invoiced', $billableItems->isNotEmpty());
+            });
+
+        $selectedSuratJalan = null;
+        if ($request->filled('surat_jalan_id')) {
+            $selectedSuratJalan = SuratJalan::with([
+                'customer:id,kode_customer,nama_customer',
+                'gudang:id,nama_gudang',
+                'penjualan:id,nomor_penjualan,pajak_persen',
+                'items.barang.satuan:id,nama_satuan',
+            ])->find($request->surat_jalan_id);
+
+            if ($selectedSuratJalan && $selectedSuratJalan->canBeInvoiced()) {
+                $billableItems = $selectedSuratJalan->items
+                    ->filter(fn ($item) => $item->getBillableQty() > 0)
+                    ->map(fn ($item) => [
+                        'barang_id' => $item->barang_id,
+                        'kode_barang' => $item->barang?->kode_barang,
+                        'nama_barang' => $item->barang?->nama_barang,
+                        'qty' => $item->getBillableQty(),
+                        'harga_satuan' => (float) ($item->harga_satuan > 0 ? $item->harga_satuan : ($item->barang?->harga_jual ?? 0)),
+                        'diskon' => (float) ($item->diskon ?? 0),
+                        'catatan' => $item->catatan ?? '',
+                    ])
+                    ->values();
+                $selectedSuratJalan->setAttribute('billable_items', $billableItems);
+                $selectedSuratJalan->setAttribute('can_be_invoiced', $billableItems->isNotEmpty());
+                if (!$suratJalans->contains('id', $selectedSuratJalan->id)) {
+                    $suratJalans->prepend($selectedSuratJalan);
+                }
+            } else {
+                $selectedSuratJalan = null;
+            }
+        }
 
         $selectedPenjualan = null;
+        $selectedSoStockStatus = null;
 
         if ($request->filled('penjualan_id')) {
             $selectedPenjualan = Penjualan::with([
                 'customer',
-                'items.barang',
+                'gudang',
+                'items.barang.stokGudangs',
+                'items.barang.satuan',
             ])->find(
                 $request->penjualan_id
             );
+
+            if ($selectedPenjualan) {
+                $selectedSoStockStatus = $selectedPenjualan->evaluateStockAvailability();
+                $selectedPenjualan->setAttribute('can_create_invoice', $selectedSoStockStatus['can_create_invoice']);
+                $selectedPenjualan->setAttribute('stock_reason', $selectedSoStockStatus['reason']);
+                if (!$penjualans->contains('id', $selectedPenjualan->id)) {
+                    $penjualans->prepend($selectedPenjualan);
+                }
+            }
+        } elseif ($selectedSuratJalan && $selectedSuratJalan->penjualan_id) {
+            $selectedPenjualan = Penjualan::with([
+                'customer',
+                'gudang',
+                'items.barang.stokGudangs',
+                'items.barang.satuan',
+            ])->find($selectedSuratJalan->penjualan_id);
         }
 
         $initialItems = [
@@ -203,7 +312,18 @@ class InvoicePenjualanController extends Controller
             ],
         ];
 
-        if (
+        if ($selectedSuratJalan && $selectedSuratJalan->billable_items->isNotEmpty()) {
+            $initialItems = $selectedSuratJalan->billable_items
+                ->map(fn ($item) => [
+                    'barang_id' => $item['barang_id'],
+                    'qty' => $item['qty'],
+                    'harga_satuan' => $item['harga_satuan'],
+                    'diskon' => $item['diskon'],
+                    'catatan' => $item['catatan'],
+                ])
+                ->values()
+                ->toArray();
+        } elseif (
             $selectedPenjualan
             && $selectedPenjualan->items->isNotEmpty()
         ) {
@@ -250,6 +370,9 @@ class InvoicePenjualanController extends Controller
                 'barangs',
                 'penjualans',
                 'selectedPenjualan',
+                'selectedSoStockStatus',
+                'suratJalans',
+                'selectedSuratJalan',
                 'nomorInvoice',
                 'initialItems'
             )
@@ -274,6 +397,9 @@ class InvoicePenjualanController extends Controller
 
             'penjualan_id' =>
                 'nullable|exists:penjualans,id',
+
+            'surat_jalan_id' =>
+                'nullable|exists:surat_jalans,id',
 
             'customer_id' =>
                 'required|exists:customers,id',
@@ -426,6 +552,57 @@ class InvoicePenjualanController extends Controller
 
         /*
         |--------------------------------------------------------------------------
+        | Validasi Surat Jalan (Opsional)
+        |--------------------------------------------------------------------------
+        */
+
+        $sj = null;
+
+        if (!empty($validated['surat_jalan_id'])) {
+            $sj = SuratJalan::with('items')->find($validated['surat_jalan_id']);
+
+            if (!$sj || !$sj->canBeInvoiced()) {
+                return back()
+                    ->withInput()
+                    ->with(
+                        'error',
+                        'Surat Jalan yang dipilih tidak valid, berstatus Dikembalikan/Dibatalkan, atau sudah memiliki Invoice aktif.'
+                    );
+            }
+
+            if ((int) $sj->customer_id !== (int) $validated['customer_id']) {
+                return back()
+                    ->withInput()
+                    ->with(
+                        'error',
+                        'Customer yang dipilih tidak sesuai dengan Surat Jalan.'
+                    );
+            }
+
+            if ((int) $sj->gudang_id !== (int) $validated['gudang_id']) {
+                return back()
+                    ->withInput()
+                    ->with(
+                        'error',
+                        'Gudang yang dipilih tidak sesuai dengan Surat Jalan.'
+                    );
+            }
+
+            if ($sj->penjualan_id) {
+                if (!empty($validated['penjualan_id']) && (int) $validated['penjualan_id'] !== (int) $sj->penjualan_id) {
+                    return back()
+                        ->withInput()
+                        ->with(
+                            'error',
+                            'Sales Order tidak sesuai dengan Surat Jalan yang dipilih.'
+                        );
+                }
+                $validated['penjualan_id'] = $sj->penjualan_id;
+            }
+        }
+
+        /*
+        |--------------------------------------------------------------------------
         | Validasi Sales Order
         |--------------------------------------------------------------------------
         */
@@ -497,12 +674,37 @@ class InvoicePenjualanController extends Controller
             |--------------------------------------------------------------------------
             */
 
+            if ($sj) {
+                $sj = SuratJalan::with('items.barang')
+                    ->lockForUpdate()
+                    ->findOrFail($sj->id);
+
+                if (!$sj->canBeInvoiced()) {
+                    throw new \RuntimeException(
+                        "Surat Jalan #{$sj->nomor_surat_jalan} tidak dapat dibuatkan invoice (status tidak memenuhi atau sudah ditagihkan)."
+                    );
+                }
+            }
+
             if ($so) {
-                $so = Penjualan::with('items')
+                $so = Penjualan::with('items.barang.stokGudangs', 'items.barang.satuan')
                     ->lockForUpdate()
                     ->findOrFail(
                         $validated['penjualan_id']
                     );
+
+                if (!$sj) {
+                    $soStockStatus = $so->evaluateStockAvailability(
+                        (int) $validated['gudang_id']
+                    );
+
+                    if (!$soStockStatus['can_create_invoice']) {
+                        throw new \RuntimeException(
+                            "Gagal menerbitkan invoice dari Sales Order #{$so->nomor_penjualan}: "
+                            . ($soStockStatus['reason'] ?? 'Stok barang di gudang belum mencukupi permintaan Sales Order.')
+                        );
+                    }
+                }
             }
 
             /*
@@ -541,43 +743,83 @@ class InvoicePenjualanController extends Controller
 
                 /*
                 |--------------------------------------------------------------------------
-                | Validasi Ketersediaan Stok
+                | Validasi Ketersediaan Stok / Item Surat Jalan
                 |--------------------------------------------------------------------------
                 */
 
-                $stokGudangObj = StokGudang::query()
-                    ->where(
-                        'barang_id',
-                        $item['barang_id']
-                    )
-                    ->where(
-                        'gudang_id',
-                        $validated['gudang_id']
-                    )
-                    ->first();
-
-                $stokTersedia =
-                    $stokGudangObj
-                        ? (float) $stokGudangObj->qty
-                        : 0;
-
-                if (
-                    $stokTersedia <= 0
-                    || $stokTersedia < $qty
-                ) {
-                    $barang = Barang::find(
-                        $item['barang_id']
-                    );
-
+                if ($sj) {
+                    $sjItem = $sj->items->where('barang_id', (int) $item['barang_id'])->first();
+                    $barang = $sjItem?->barang ?? Barang::find($item['barang_id']);
                     $namaBarang = $barang
-                        ? $barang->kode_barang
-                            . ' - '
-                            . $barang->nama_barang
+                        ? $barang->kode_barang . ' - ' . $barang->nama_barang
                         : 'ID ' . $item['barang_id'];
 
-                    if ($so) {
+                    if (!$sjItem) {
                         throw new \RuntimeException(
-                            "Gagal menerbitkan invoice dari Sales Order #{$so->nomor_penjualan}: Stok barang '{$namaBarang}' masih 0 / tidak mencukupi di gudang yang dipilih. "
+                            "Barang '{$namaBarang}' tidak ada pada Surat Jalan #{$sj->nomor_surat_jalan}."
+                        );
+                    }
+
+                    $billableQty = $sjItem->getBillableQty();
+                    if ($qty > $billableQty + 0.001) {
+                        throw new \RuntimeException(
+                            "Qty invoice '{$namaBarang}' (" . number_format($qty, 2, ',', '.') . ") melebihi qty terkirim/ditagihkan pada Surat Jalan (" . number_format($billableQty, 2, ',', '.') . ")."
+                        );
+                    }
+                } else {
+                    $stokGudangObj = StokGudang::query()
+                        ->where(
+                            'barang_id',
+                            $item['barang_id']
+                        )
+                        ->where(
+                            'gudang_id',
+                            $validated['gudang_id']
+                        )
+                        ->first();
+
+                    $stokTersedia =
+                        $stokGudangObj
+                            ? (float) $stokGudangObj->qty
+                            : 0;
+
+                    if (
+                        $stokTersedia <= 0
+                        || $stokTersedia < $qty
+                    ) {
+                        $barang = Barang::find(
+                            $item['barang_id']
+                        );
+
+                        $namaBarang = $barang
+                            ? $barang->kode_barang
+                                . ' - '
+                                . $barang->nama_barang
+                            : 'ID ' . $item['barang_id'];
+
+                        if ($so) {
+                            throw new \RuntimeException(
+                                "Gagal menerbitkan invoice dari Sales Order #{$so->nomor_penjualan}: Stok barang '{$namaBarang}' masih 0 / tidak mencukupi di gudang yang dipilih. "
+                                . '(Stok tersedia: '
+                                . number_format(
+                                    $stokTersedia,
+                                    2,
+                                    ',',
+                                    '.'
+                                )
+                                . ', Dibutuhkan: '
+                                . number_format(
+                                    $qty,
+                                    2,
+                                    ',',
+                                    '.'
+                                )
+                                . '). Silakan isi stok persediaan terlebih dahulu melalui Pembelian / Penerimaan Barang.'
+                            );
+                        }
+
+                        throw new \RuntimeException(
+                            "Gagal menerbitkan invoice: Barang '{$namaBarang}' stoknya 0 / tidak mencukupi di gudang yang dipilih. "
                             . '(Stok tersedia: '
                             . number_format(
                                 $stokTersedia,
@@ -585,7 +827,7 @@ class InvoicePenjualanController extends Controller
                                 ',',
                                 '.'
                             )
-                            . ', Dibutuhkan: '
+                            . ', Diminta: '
                             . number_format(
                                 $qty,
                                 2,
@@ -595,25 +837,6 @@ class InvoicePenjualanController extends Controller
                             . '). Silakan isi stok persediaan terlebih dahulu melalui Pembelian / Penerimaan Barang.'
                         );
                     }
-
-                    throw new \RuntimeException(
-                        "Gagal menerbitkan invoice: Barang '{$namaBarang}' stoknya 0 / tidak mencukupi di gudang yang dipilih. "
-                        . '(Stok tersedia: '
-                        . number_format(
-                            $stokTersedia,
-                            2,
-                            ',',
-                            '.'
-                        )
-                        . ', Diminta: '
-                        . number_format(
-                            $qty,
-                            2,
-                            ',',
-                            '.'
-                        )
-                        . '). Silakan isi stok persediaan terlebih dahulu melalui Pembelian / Penerimaan Barang.'
-                    );
                 }
 
                 if ($so) {
@@ -826,6 +1049,9 @@ class InvoicePenjualanController extends Controller
                     $validated['penjualan_id']
                     ?? null,
 
+                'surat_jalan_id' =>
+                    $sj?->id,
+
                 'customer_id' =>
                     $validated['customer_id'],
 
@@ -909,105 +1135,119 @@ class InvoicePenjualanController extends Controller
                     ($qty * $hargaJual)
                     - $diskonItem;
 
-                /*
-                |--------------------------------------------------------------------------
-                | Snapshot Stok Sebelum Barang Keluar
-                |--------------------------------------------------------------------------
-                */
+                if ($sj) {
+                    $sjItem = $sj->items->where('barang_id', $barangId)->first();
+                    if (!$sjItem) {
+                        throw new \RuntimeException('Item Surat Jalan tidak ditemukan saat perhitungan HPP.');
+                    }
 
-                $stokSebelum = StokGudang::query()
-                    ->where(
-                        'barang_id',
-                        $barangId
-                    )
-                    ->where(
-                        'gudang_id',
-                        $validated['gudang_id']
-                    )
-                    ->lockForUpdate()
-                    ->first();
+                    $hppSatuan = (float) $sjItem->hpp_satuan;
+                    if (abs($qty - (float) $sjItem->qty_dikirim) < 0.001) {
+                        $totalHpp = (float) $sjItem->total_hpp;
+                    } else {
+                        $totalHpp = round($qty * $hppSatuan, 2);
+                    }
+                } else {
+                    /*
+                    |--------------------------------------------------------------------------
+                    | Snapshot Stok Sebelum Barang Keluar
+                    |--------------------------------------------------------------------------
+                    */
 
-                if (!$stokSebelum) {
-                    $barang = Barang::find(
-                        $barangId
-                    );
-
-                    throw new \RuntimeException(
-                        'Stok barang '
-                        . ($barang->nama_barang ?? $barangId)
-                        . ' tidak ditemukan pada gudang yang dipilih.'
-                    );
-                }
-
-                if (
-                    $qty
-                    > (float) $stokSebelum->qty
-                ) {
-                    $barang = Barang::find(
-                        $barangId
-                    );
-
-                    throw new \RuntimeException(
-                        'Stok '
-                        . ($barang->nama_barang ?? $barangId)
-                        . ' tidak mencukupi. '
-                        . 'Stok tersedia: '
-                        . number_format(
-                            (float) $stokSebelum->qty,
-                            2,
-                            ',',
-                            '.'
+                    $stokSebelum = StokGudang::query()
+                        ->where(
+                            'barang_id',
+                            $barangId
                         )
-                        . ', jumlah keluar: '
-                        . number_format(
-                            $qty,
-                            2,
-                            ',',
-                            '.'
+                        ->where(
+                            'gudang_id',
+                            $validated['gudang_id']
                         )
+                        ->lockForUpdate()
+                        ->first();
+
+                    if (!$stokSebelum) {
+                        $barang = Barang::find(
+                            $barangId
+                        );
+
+                        throw new \RuntimeException(
+                            'Stok barang '
+                            . ($barang->nama_barang ?? $barangId)
+                            . ' tidak ditemukan pada gudang yang dipilih.'
+                        );
+                    }
+
+                    if (
+                        $qty
+                        > (float) $stokSebelum->qty
+                    ) {
+                        $barang = Barang::find(
+                            $barangId
+                        );
+
+                        throw new \RuntimeException(
+                            'Stok '
+                            . ($barang->nama_barang ?? $barangId)
+                            . ' tidak mencukupi. '
+                            . 'Stok tersedia: '
+                            . number_format(
+                                (float) $stokSebelum->qty,
+                                2,
+                                ',',
+                                '.'
+                            )
+                            . ', jumlah keluar: '
+                            . number_format(
+                                $qty,
+                                2,
+                                ',',
+                                '.'
+                            )
+                        );
+                    }
+
+                    /*
+                    |--------------------------------------------------------------------------
+                    | Snapshot HPP
+                    |--------------------------------------------------------------------------
+                    */
+
+                    $hppSatuan =
+                        (float) (
+                            $stokSebelum
+                                ->harga_rata_rata
+                            ?? 0
+                        );
+
+                    if ($hppSatuan < 0) {
+                        throw new \RuntimeException(
+                            'Harga rata-rata persediaan tidak valid.'
+                        );
+                    }
+
+                    $totalHpp =
+                        $qty
+                        * $hppSatuan;
+
+                    /*
+                    |--------------------------------------------------------------------------
+                    | Stok Keluar
+                    |--------------------------------------------------------------------------
+                    */
+
+                    $inventoryService->stokKeluar(
+                        $barangId,
+                        (int) $validated['gudang_id'],
+                        $qty,
+                        'INVOICE_PENJUALAN',
+                        (int) $invoice->id,
+                        'Penjualan Invoice '
+                            . $invoice->nomor_invoice,
+                        'KELUAR',
+                        $validated['tanggal_invoice']
                     );
                 }
-
-                /*
-                |--------------------------------------------------------------------------
-                | Snapshot HPP
-                |--------------------------------------------------------------------------
-                */
-
-                $hppSatuan =
-                    (float) (
-                        $stokSebelum
-                            ->harga_rata_rata
-                        ?? 0
-                    );
-
-                if ($hppSatuan < 0) {
-                    throw new \RuntimeException(
-                        'Harga rata-rata persediaan tidak valid.'
-                    );
-                }
-
-                $totalHpp =
-                    $qty
-                    * $hppSatuan;
-
-                /*
-                |--------------------------------------------------------------------------
-                | Stok Keluar
-                |--------------------------------------------------------------------------
-                */
-
-                $inventoryService->stokKeluar(
-                    $barangId,
-                    (int) $validated['gudang_id'],
-                    $qty,
-                    'INVOICE_PENJUALAN',
-                    (int) $invoice->id,
-                    'Penjualan Invoice '
-                        . $invoice->nomor_invoice,
-                    'KELUAR',
-                    $validated['tanggal_invoice']
-                );
 
                 /*
                 |--------------------------------------------------------------------------
@@ -1200,6 +1440,7 @@ class InvoicePenjualanController extends Controller
             'rekeningKasBank',
             'creator',
             'penjualan',
+            'suratJalan',
             'items.barang.satuan',
 
             /*
@@ -1645,22 +1886,24 @@ class InvoicePenjualanController extends Controller
 
                 /*
                 |--------------------------------------------------------------------------
-                | Stok Masuk
+                | Stok Masuk (Hanya jika Invoice langsung memotong stok gudang, bukan via Surat Jalan)
                 |--------------------------------------------------------------------------
                 */
 
-                $inventoryService->stokMasuk(
-                    (int) $item->barang_id,
-                    (int) $invoice->gudang_id,
-                    (float) $item->qty,
-                    $hargaHpp,
-                    'PEMBATALAN_INVOICE',
-                    (int) $invoice->id,
-                    'Restock Pembatalan Invoice '
-                        . $invoice->nomor_invoice,
-                    'MASUK',
-                    now()
-                );
+                if (empty($invoice->surat_jalan_id)) {
+                    $inventoryService->stokMasuk(
+                        (int) $item->barang_id,
+                        (int) $invoice->gudang_id,
+                        (float) $item->qty,
+                        $hargaHpp,
+                        'PEMBATALAN_INVOICE',
+                        (int) $invoice->id,
+                        'Restock Pembatalan Invoice '
+                            . $invoice->nomor_invoice,
+                        'MASUK',
+                        now()
+                    );
+                }
 
                 /*
                 |--------------------------------------------------------------------------
@@ -1848,6 +2091,7 @@ class InvoicePenjualanController extends Controller
         $invoicePenjualan->load([
             'customer',
             'gudang',
+            'suratJalan',
             'creator',
             'items.barang.satuan',
             'rekeningKasBank',

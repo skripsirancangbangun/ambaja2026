@@ -3,7 +3,9 @@
 namespace App\Services;
 
 use App\Models\Barang;
+use App\Models\MutasiPersediaanRusak;
 use App\Models\MutasiStok;
+use App\Models\PersediaanRusak;
 use App\Models\StokGudang;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -983,6 +985,12 @@ class InventoryService
             'PEMBATALAN_INVOICE' =>
                 MutasiStok::TIPE_PEMBATALAN_INVOICE,
 
+            'SURAT_JALAN' =>
+                MutasiStok::TIPE_KEMBALI_SURAT_JALAN,
+
+            'KEMBALI_SURAT_JALAN' =>
+                MutasiStok::TIPE_KEMBALI_SURAT_JALAN,
+
             'KONVERSI_BARANG' =>
                 MutasiStok::TIPE_KONVERSI_MASUK,
 
@@ -1017,6 +1025,9 @@ class InventoryService
 
             'INVOICE_PENJUALAN' =>
                 MutasiStok::TIPE_INVOICE_PENJUALAN,
+
+            'SURAT_JALAN' =>
+                MutasiStok::TIPE_SURAT_JALAN,
 
             'RETUR_PEMBELIAN' =>
                 MutasiStok::TIPE_RETUR_KELUAR,
@@ -1141,5 +1152,97 @@ class InventoryService
             $nilai,
             2
         );
+    }
+
+    /**
+     * ===============================================================
+     * TAMBAH PERSEDIAAN RUSAK (DARI PENGEMBALIAN / PENGIRIMAN)
+     * ===============================================================
+     */
+    public function tambahPersediaanRusak(
+        int $barangId,
+        ?int $gudangId,
+        float $qty,
+        float $hargaSatuan,
+        ?int $suratJalanId = null,
+        ?string $keterangan = null,
+        $tanggalTransaksi = null,
+        ?float $nilaiOverride = null
+    ): PersediaanRusak {
+        $qty = $this->normalisasiQty($qty);
+        $hargaSatuan = $this->normalisasiNilai($hargaSatuan);
+
+        if ($qty <= 0) {
+            throw new RuntimeException('Qty persediaan rusak harus lebih dari 0.');
+        }
+
+        $tanggalMutasi = $this->resolveTanggalTransaksi($tanggalTransaksi);
+
+        return DB::transaction(function () use (
+            $barangId,
+            $gudangId,
+            $qty,
+            $hargaSatuan,
+            $suratJalanId,
+            $keterangan,
+            $tanggalMutasi,
+            $nilaiOverride
+        ) {
+            $stokRusak = PersediaanRusak::query()
+                ->where('barang_id', $barangId)
+                ->where('gudang_id', $gudangId)
+                ->lockForUpdate()
+                ->first();
+
+            if (!$stokRusak) {
+                $stokRusak = PersediaanRusak::create([
+                    'barang_id' => $barangId,
+                    'gudang_id' => $gudangId,
+                    'qty' => 0,
+                    'harga_rata_rata' => 0,
+                    'nilai_persediaan' => 0,
+                ]);
+                $stokRusak = PersediaanRusak::query()
+                    ->whereKey($stokRusak->id)
+                    ->lockForUpdate()
+                    ->first();
+            }
+
+            $qtyLama = (float) $stokRusak->qty;
+            $nilaiLama = (float) $stokRusak->nilai_persediaan;
+
+            $nilaiMasuk = $nilaiOverride !== null
+                ? $this->normalisasiNilai($nilaiOverride)
+                : $this->normalisasiNilai($qty * $hargaSatuan);
+
+            $qtyBaru = $this->normalisasiQty($qtyLama + $qty);
+            $nilaiBaru = $this->normalisasiNilai($nilaiLama + $nilaiMasuk);
+            $hargaRataBaru = $qtyBaru > 0
+                ? $this->normalisasiNilai($nilaiBaru / $qtyBaru)
+                : 0.0;
+
+            $stokRusak->update([
+                'qty' => $qtyBaru,
+                'harga_rata_rata' => $hargaRataBaru,
+                'nilai_persediaan' => $nilaiBaru,
+            ]);
+
+            MutasiPersediaanRusak::create([
+                'tanggal' => $tanggalMutasi,
+                'barang_id' => $barangId,
+                'gudang_id' => $gudangId,
+                'surat_jalan_id' => $suratJalanId,
+                'qty_masuk' => $qty,
+                'qty_keluar' => 0,
+                'harga_satuan' => $hargaSatuan,
+                'nilai' => $nilaiMasuk,
+                'saldo_qty' => $qtyBaru,
+                'saldo_nilai' => $nilaiBaru,
+                'keterangan' => $keterangan,
+                'created_by' => auth()->id(),
+            ]);
+
+            return $stokRusak->fresh();
+        }, 3);
     }
 }

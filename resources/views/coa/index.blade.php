@@ -82,6 +82,24 @@
                             >
                         </div>
 
+                        <div>
+                            <label class="block text-xs font-semibold uppercase tracking-wider text-slate-600">Mode Import Jika Kode Akun Sudah Ada</label>
+                            <select
+                                name="import_mode"
+                                class="mt-1.5 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-700 focus:border-[#32AAA6] focus:bg-white focus:outline-none"
+                            >
+                                <option value="skip_existing" selected>
+                                    Tambah Baru Saja — Lewati Kode yang Sudah Ada (Direkomendasikan)
+                                </option>
+                                <option value="update_unused">
+                                    Update Akun yang Belum Ada Transaksi (Lewati yang Sudah Punya Jurnal)
+                                </option>
+                            </select>
+                            <p class="mt-1 text-[11px] text-slate-500">
+                                Akun yang sudah memiliki mutasi jurnal tidak akan pernah ditimpa demi keamanan pembukuan.
+                            </p>
+                        </div>
+
                         <div class="flex justify-end gap-2 pt-2">
                             <button
                                 type="button"
