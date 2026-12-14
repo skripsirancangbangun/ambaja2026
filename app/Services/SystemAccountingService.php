@@ -3734,22 +3734,42 @@ class SystemAccountingService
         $totalBarangRusak = 0.0;
 
         foreach ($suratJalan->items as $item) {
-            $qtyKembali = (float) $item->qty_kembali;
-            if ($qtyKembali <= 0) {
+            $qtyDikirim = (float) $item->qty_dikirim;
+            $qtyKembaliGudang = (float) ($item->qty_kembali_gudang ?? 0);
+            $qtyRusak = (float) ($item->qty_rusak ?? 0);
+
+            if ($qtyKembaliGudang <= 0 && $qtyRusak <= 0 && (float) $item->qty_kembali > 0) {
+                if ($item->perlakuan_kembali === \App\Models\SuratJalanItem::PERLAKUAN_BARANG_RUSAK) {
+                    $qtyRusak = (float) $item->qty_kembali;
+                } else {
+                    $qtyKembaliGudang = (float) $item->qty_kembali;
+                }
+            }
+
+            $qtyKembaliTotal = round($qtyKembaliGudang + $qtyRusak, 2);
+            if ($qtyKembaliTotal <= 0) {
                 continue;
             }
 
-            if (abs($qtyKembali - (float) $item->qty_dikirim) < 0.001) {
-                $nilaiKembali = round((float) $item->total_hpp, 2);
+            $hppSatuan = (float) $item->hpp_satuan;
+            $nilaiGudangItem = $qtyKembaliGudang > 0
+                ? (abs($qtyKembaliGudang - $qtyDikirim) < 0.001
+                    ? round((float) $item->total_hpp, 2)
+                    : round($qtyKembaliGudang * $hppSatuan, 2))
+                : 0.0;
+
+            if ($qtyRusak > 0) {
+                if (abs($qtyKembaliTotal - $qtyDikirim) < 0.001) {
+                    $nilaiRusakItem = round((float) $item->total_hpp - $nilaiGudangItem, 2);
+                } else {
+                    $nilaiRusakItem = round($qtyRusak * $hppSatuan, 2);
+                }
             } else {
-                $nilaiKembali = round($qtyKembali * (float) $item->hpp_satuan, 2);
+                $nilaiRusakItem = 0.0;
             }
 
-            if ($item->perlakuan_kembali === \App\Models\SuratJalanItem::PERLAKUAN_BARANG_RUSAK) {
-                $totalBarangRusak += $nilaiKembali;
-            } else {
-                $totalKembaliGudang += $nilaiKembali;
-            }
+            $totalKembaliGudang += $nilaiGudangItem;
+            $totalBarangRusak += $nilaiRusakItem;
         }
 
         $totalKembaliGudang = round($totalKembaliGudang, 2);

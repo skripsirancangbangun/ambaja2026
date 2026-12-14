@@ -195,17 +195,24 @@
                     <label class="block text-xs font-semibold uppercase tracking-wider text-slate-600">
                         Gudang Asal <span class="text-rose-500">*</span>
                     </label>
+                    <template x-if="penjualanId">
+                        <input type="hidden" name="gudang_id" :value="gudangId">
+                    </template>
                     <select
-                        name="gudang_id"
+                        :name="penjualanId ? '' : 'gudang_id'"
                         x-model="gudangId"
+                        :disabled="!!penjualanId"
                         required
-                        class="mt-2 w-full rounded-xl border border-slate-200 bg-slate-50 px-4 py-2.5 text-sm text-slate-700 focus:border-[#32AAA6] focus:bg-white focus:outline-none"
+                        class="mt-2 w-full rounded-xl border border-slate-200 bg-slate-50 px-4 py-2.5 text-sm text-slate-700 focus:border-[#32AAA6] focus:bg-white focus:outline-none disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-600"
                     >
                         <option value="">-- Pilih Gudang --</option>
                         @foreach($gudangs as $g)
                             <option value="{{ $g->id }}">{{ $g->nama_gudang }}</option>
                         @endforeach
                     </select>
+                    <p x-show="penjualanId" x-cloak class="mt-1 text-[11px] text-slate-500">
+                        Gudang asal terkunci mengikuti Sales Order.
+                    </p>
                 </div>
 
                 {{-- Tanggal Kirim --}}
@@ -293,12 +300,13 @@
             <div class="flex items-center justify-between">
                 <div>
                     <h3 class="text-sm font-semibold text-slate-700">Daftar Barang Dikirim</h3>
-                    <p class="mt-0.5 text-xs text-slate-400">Pastikan stok barang pada gudang asal mencukupi jumlah pengiriman.</p>
+                    <p class="mt-0.5 text-xs text-slate-400" x-text="penjualanId ? 'Daftar barang mengikuti Sales Order terpilih dan tidak dapat diganti.' : 'Hanya produk dengan stok gudang > 0 yang dapat ditambahkan.'"></p>
                 </div>
                 <button
                     type="button"
                     @click="addItem()"
-                    class="rounded-xl border border-[#32AAA6] bg-teal-50/40 px-3.5 py-2 text-xs font-semibold text-[#15235F] transition hover:bg-teal-100"
+                    :disabled="!!penjualanId"
+                    class="rounded-xl border border-[#32AAA6] bg-teal-50/40 px-3.5 py-2 text-xs font-semibold text-[#15235F] transition hover:bg-teal-100 disabled:cursor-not-allowed disabled:border-slate-200 disabled:bg-slate-100 disabled:text-slate-400"
                 >
                     + Tambah Baris
                 </button>
@@ -329,7 +337,15 @@
                                                 <span class="rounded bg-teal-50 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[#0F8B8D]" x-text="barangsData[item.barang_id].kode_barang"></span>
                                                 <div class="mt-0.5 truncate text-xs font-semibold text-slate-800" x-text="barangsData[item.barang_id].nama_barang"></div>
                                             </div>
-                                            <button type="button" @click="openBarangModal(index)" class="shrink-0 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-[#15235F] hover:border-[#32AAA6]">Ganti</button>
+                                            <button
+                                                type="button"
+                                                @click="openBarangModal(index)"
+                                                :disabled="!!penjualanId"
+                                                :title="penjualanId ? 'Barang terkunci mengikuti Sales Order' : 'Ganti Barang'"
+                                                class="shrink-0 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-[#15235F] hover:border-[#32AAA6] disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-400"
+                                            >
+                                                Ganti
+                                            </button>
                                         </div>
                                     </template>
                                     <template x-if="!item.barang_id">
@@ -349,7 +365,7 @@
                                     <template x-if="item.barang_id && barangsData[item.barang_id]">
                                         <span
                                             class="inline-flex rounded-full px-2.5 py-1 font-semibold"
-                                            :class="getStokGudang(item.barang_id) >= parseFloat(item.qty_dikirim || 0) ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'"
+                                            :class="getStokGudang(item.barang_id) >= getTotalQtyForBarang(item.barang_id) ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'"
                                             x-text="formatQty(getStokGudang(item.barang_id)) + ' ' + barangsData[item.barang_id].satuan"
                                         ></span>
                                     </template>
@@ -391,7 +407,7 @@
                                     <button
                                         type="button"
                                         @click="removeItem(index)"
-                                        x-show="items.length > 1"
+                                        x-show="items.length > 1 && !penjualanId"
                                         class="rounded-lg p-1.5 text-rose-500 hover:bg-rose-50"
                                         title="Hapus baris"
                                     >
@@ -513,8 +529,12 @@
                 </div>
                 <button type="button" @click="showBarangModal = false" class="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100">✕</button>
             </div>
-            <div class="border-b border-slate-200 bg-slate-50 p-4">
-                <input type="text" x-ref="searchBarangInput" x-model="searchBarang" placeholder="Ketik kode atau nama barang..." class="w-full rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm focus:border-[#32AAA6] focus:outline-none">
+            <div class="flex flex-col gap-3 border-b border-slate-200 bg-slate-50 p-4 sm:flex-row sm:items-center">
+                <input type="text" x-ref="searchBarangInput" x-model="searchBarang" placeholder="Ketik kode atau nama barang..." class="w-full flex-1 rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm focus:border-[#32AAA6] focus:outline-none">
+                <label class="flex shrink-0 cursor-pointer select-none items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50">
+                    <input type="checkbox" x-model="hanyaStokTersedia" class="rounded border-slate-300 text-[#0F8B8D] focus:ring-[#32AAA6]">
+                    <span>Hanya Stok &gt; 0</span>
+                </label>
             </div>
             <div class="flex-1 overflow-y-auto p-4">
                 <table class="w-full text-left text-sm">
@@ -529,16 +549,30 @@
                     </thead>
                     <tbody class="divide-y divide-slate-100">
                         <template x-for="brg in getFilteredBarangs().slice(0, 60)" :key="brg.id">
-                            <tr class="cursor-pointer hover:bg-teal-50/40" @click="pilihBarang(brg)">
-                                <td class="px-3 py-2.5 font-mono text-xs font-semibold text-[#0F8B8D]" x-text="brg.kode_barang"></td>
-                                <td class="px-3 py-2.5 font-medium text-slate-800" x-text="brg.nama_barang"></td>
+                            <tr
+                                :class="getStokGudang(brg.id) > 0 ? 'cursor-pointer hover:bg-teal-50/40' : 'cursor-not-allowed bg-slate-50/70 opacity-60 select-none'"
+                                @click="getStokGudang(brg.id) > 0 ? pilihBarang(brg) : null"
+                            >
+                                <td class="px-3 py-2.5 font-mono text-xs font-semibold" :class="getStokGudang(brg.id) > 0 ? 'text-[#0F8B8D]' : 'text-slate-400'" x-text="brg.kode_barang"></td>
+                                <td class="px-3 py-2.5">
+                                    <div class="font-medium" :class="getStokGudang(brg.id) > 0 ? 'text-slate-800' : 'text-slate-400'" x-text="brg.nama_barang"></div>
+                                    <span x-show="isBarangUsedElsewhere(brg.id)" class="inline-block rounded bg-amber-50 px-1.5 py-0.5 text-[10px] font-medium text-amber-700">Sudah ada di baris lain</span>
+                                </td>
                                 <td class="px-3 py-2.5 text-right text-xs font-semibold" :class="getStokGudang(brg.id) > 0 ? 'text-emerald-700' : 'text-rose-600'" x-text="formatQty(getStokGudang(brg.id)) + ' ' + brg.satuan"></td>
                                 <td class="px-3 py-2.5 text-right text-xs text-slate-700" x-text="'Rp ' + Number(brg.harga_jual).toLocaleString('id-ID')"></td>
-                                <td class="px-3 py-2.5 text-center">
-                                    <span class="rounded-lg bg-[#15235F] px-3 py-1 text-xs font-medium text-white">Pilih</span>
+                                <td class="px-3 py-2.5 text-center" @click.stop>
+                                    <template x-if="getStokGudang(brg.id) > 0">
+                                        <button type="button" @click="pilihBarang(brg)" class="rounded-lg bg-[#15235F] px-3 py-1 text-xs font-medium text-white hover:bg-[#0F8B8D]">Pilih</button>
+                                    </template>
+                                    <template x-if="getStokGudang(brg.id) <= 0">
+                                        <button type="button" disabled class="cursor-not-allowed rounded-lg border border-slate-200 bg-slate-100 px-3 py-1 text-xs font-medium text-slate-400">Stok 0</button>
+                                    </template>
                                 </td>
                             </tr>
                         </template>
+                        <tr x-show="getFilteredBarangs().length === 0">
+                            <td colspan="5" class="px-3 py-6 text-center text-xs text-slate-400">Tidak ada barang tersedia pada gudang asal yang dipilih.</td>
+                        </tr>
                     </tbody>
                 </table>
             </div>
@@ -567,6 +601,7 @@ function suratJalanForm() {
         searchSo: '',
         searchCustomer: '',
         searchBarang: '',
+        hanyaStokTersedia: true,
         activeItemIndex: null,
 
         getStokGudang(barangId) {
@@ -597,7 +632,11 @@ function suratJalanForm() {
         pilihSo(so) {
             this.penjualanId = so.id;
             this.customerId = so.customer_id;
-            if (so.gudang_id) this.gudangId = so.gudang_id;
+            if (so.gudang_id) {
+                this.gudangId = so.gudang_id;
+            } else if (!this.gudangId) {
+                this.gudangId = @json((string) ($gudangs->first()->id ?? ''));
+            }
             this.alamatTujuan = so.customer_alamat || (this.customersData[so.customer_id]?.alamat || '');
             if (so.items && so.items.length > 0) {
                 this.items = so.items.map(it => ({ ...it }));
@@ -633,23 +672,48 @@ function suratJalanForm() {
             this.showCustomerModal = false;
         },
 
+        isBarangUsedElsewhere(barangId) {
+            return this.items.some((it, idx) => idx !== this.activeItemIndex && String(it.barang_id) === String(barangId));
+        },
+
+        getTotalQtyForBarang(barangId) {
+            return this.items
+                .filter(it => String(it.barang_id) === String(barangId))
+                .reduce((sum, it) => sum + parseFloat(it.qty_dikirim || 0), 0);
+        },
+
         openBarangModal(index) {
+            if (this.penjualanId) {
+                return;
+            }
+            if (!this.gudangId) {
+                alert('Silakan pilih Gudang Asal terlebih dahulu sebelum memilih barang.');
+                return;
+            }
             this.activeItemIndex = index;
             this.searchBarang = '';
+            this.hanyaStokTersedia = true;
             this.showBarangModal = true;
             this.$nextTick(() => this.$refs.searchBarangInput?.focus());
         },
 
         getFilteredBarangs() {
             const q = this.searchBarang.toLowerCase().trim();
-            if (!q) return this.barangsList;
-            return this.barangsList.filter(b =>
-                b.kode_barang.toLowerCase().includes(q) ||
-                b.nama_barang.toLowerCase().includes(q)
-            );
+            return this.barangsList.filter(b => {
+                if (this.hanyaStokTersedia && this.getStokGudang(b.id) <= 0) {
+                    return false;
+                }
+                if (!q) return true;
+                return b.kode_barang.toLowerCase().includes(q) || b.nama_barang.toLowerCase().includes(q);
+            });
         },
 
         pilihBarang(brg) {
+            if (this.penjualanId) return;
+            if (this.getStokGudang(brg.id) <= 0) {
+                alert('Hanya produk dengan stok > 0 pada gudang asal yang dapat ditambahkan.');
+                return;
+            }
             if (this.activeItemIndex !== null && this.items[this.activeItemIndex]) {
                 this.items[this.activeItemIndex].barang_id = brg.id;
                 if (!this.items[this.activeItemIndex].harga_satuan || parseFloat(this.items[this.activeItemIndex].harga_satuan) === 0) {
@@ -660,10 +724,12 @@ function suratJalanForm() {
         },
 
         addItem() {
+            if (this.penjualanId) return;
             this.items.push({ barang_id: '', qty_dikirim: 1, harga_satuan: 0, diskon: 0, catatan: '' });
         },
 
         removeItem(idx) {
+            if (this.penjualanId) return;
             if (this.items.length > 1) {
                 this.items.splice(idx, 1);
             }
@@ -684,6 +750,26 @@ function suratJalanForm() {
                 alert('Masih ada baris barang yang belum dipilih.');
                 event.preventDefault();
                 return;
+            }
+            const totalsByBarang = {};
+            for (let i = 0; i < this.items.length; i++) {
+                const it = this.items[i];
+                const bid = String(it.barang_id);
+                totalsByBarang[bid] = (totalsByBarang[bid] || 0) + parseFloat(it.qty_dikirim || 0);
+            }
+            for (const [bid, totalQty] of Object.entries(totalsByBarang)) {
+                const stok = this.getStokGudang(bid);
+                const nama = this.barangsData[bid]?.nama_barang || ('Barang #' + bid);
+                if (stok <= 0) {
+                    alert(`Produk "${nama}" memiliki stok 0 di gudang asal dan tidak dapat dikirim.`);
+                    event.preventDefault();
+                    return;
+                }
+                if (totalQty > stok + 0.001) {
+                    alert(`Total qty kirim untuk "${nama}" (${totalQty}) melebihi stok gudang (${stok}).`);
+                    event.preventDefault();
+                    return;
+                }
             }
         }
     };

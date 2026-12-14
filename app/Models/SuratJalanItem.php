@@ -8,6 +8,7 @@ class SuratJalanItem extends Model
 {
     public const PERLAKUAN_KEMBALI_GUDANG = 'KEMBALI_GUDANG';
     public const PERLAKUAN_BARANG_RUSAK = 'BARANG_RUSAK';
+    public const PERLAKUAN_CAMPURAN = 'CAMPURAN';
 
     protected $fillable = [
         'surat_jalan_id',
@@ -15,6 +16,8 @@ class SuratJalanItem extends Model
         'qty_dikirim',
         'qty_diterima',
         'qty_kembali',
+        'qty_kembali_gudang',
+        'qty_rusak',
         'perlakuan_kembali',
         'hpp_satuan',
         'total_hpp',
@@ -27,6 +30,8 @@ class SuratJalanItem extends Model
         'qty_dikirim' => 'decimal:2',
         'qty_diterima' => 'decimal:2',
         'qty_kembali' => 'decimal:2',
+        'qty_kembali_gudang' => 'decimal:2',
+        'qty_rusak' => 'decimal:2',
         'hpp_satuan' => 'decimal:2',
         'total_hpp' => 'decimal:2',
         'harga_satuan' => 'decimal:2',

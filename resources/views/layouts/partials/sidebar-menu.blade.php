@@ -22,7 +22,7 @@
 
     {{-- MASTER DATA: hanya Owner dan Admin --}}
     @if($isPrivilegedRole)
-        <details class="group mb-1" {{ request()->routeIs(['profil-perusahaan.*', 'pengaturan-penomoran.*', 'barang.*', 'kategori-barang.*', 'satuan.*', 'gudang.*', 'customer.*', 'supplier.*', 'rekening-kas-bank.*', 'coa.*', 'users.*']) ? 'open' : '' }}>
+        <details class="group mb-1" {{ request()->routeIs(['profil-perusahaan.*', 'barang.*', 'kategori-barang.*', 'satuan.*', 'gudang.*', 'customer.*', 'supplier.*', 'rekening-kas-bank.*', 'coa.*', 'users.*']) ? 'open' : '' }}>
             <summary class="{{ $navSummaryClass }}">
                 <span class="flex items-center gap-3">
                     <x-icon name="database" class="h-[18px] w-[18px] flex-shrink-0" />
@@ -33,7 +33,6 @@
 
             <div class="{{ $navChildrenClass }}">
                 <a href="{{ route('profil-perusahaan.index') }}" class="{{ $navLinkClass }} {{ request()->routeIs('profil-perusahaan.*') ? $navActiveClass : '' }}">Profil Perusahaan</a>
-                <a href="{{ route('pengaturan-penomoran.index') }}" class="{{ $navLinkClass }} {{ request()->routeIs('pengaturan-penomoran.*') ? $navActiveClass : '' }}">Pengaturan Penomoran</a>
                 <a href="{{ route('barang.index') }}" class="{{ $navLinkClass }} {{ request()->routeIs('barang.*') ? $navActiveClass : '' }}">Barang</a>
                 <a href="{{ route('kategori-barang.index') }}" class="{{ $navLinkClass }} {{ request()->routeIs('kategori-barang.*') ? $navActiveClass : '' }}">Kategori Barang</a>
                 <a href="{{ route('satuan.index') }}" class="{{ $navLinkClass }} {{ request()->routeIs('satuan.*') ? $navActiveClass : '' }}">Satuan</a>

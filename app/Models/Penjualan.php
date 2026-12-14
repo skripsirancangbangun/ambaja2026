@@ -83,9 +83,11 @@ class Penjualan extends Model
         $kekurangan = [];
         $hasRemaining = false;
 
-        foreach ($this->items as $item) {
-            $sisaQty = max(0.0, round((float) $item->qty - (float) ($item->qty_terinvoice ?? 0), 4));
-            $barang = $item->barang;
+        $groupedItems = $this->items->groupBy('barang_id');
+
+        foreach ($groupedItems as $barangId => $rows) {
+            $sisaQty = round((float) $rows->sum(fn ($item) => max(0.0, (float) $item->qty - (float) ($item->qty_terinvoice ?? 0))), 4);
+            $barang = $rows->first()->barang;
             $stokGudangs = $barang ? $barang->stokGudangs : collect();
 
             if ($sisaQty > 0) {
@@ -103,10 +105,10 @@ class Penjualan extends Model
 
             $cukup = ($sisaQty <= 0) || ($stokTersedia > 0 && $stokTersedia >= $sisaQty);
 
-            $itemStatuses[(int) $item->barang_id] = [
-                'barang_id' => (int) $item->barang_id,
+            $itemStatuses[(int) $barangId] = [
+                'barang_id' => (int) $barangId,
                 'kode_barang' => $barang->kode_barang ?? '-',
-                'nama_barang' => $barang->nama_barang ?? ('Barang #' . $item->barang_id),
+                'nama_barang' => $barang->nama_barang ?? ('Barang #' . $barangId),
                 'satuan' => $barang->satuan->nama_satuan ?? '',
                 'sisa_qty' => $sisaQty,
                 'stok_tersedia' => $stokTersedia,
@@ -114,7 +116,7 @@ class Penjualan extends Model
             ];
 
             if (!$cukup) {
-                $kekurangan[] = $itemStatuses[(int) $item->barang_id];
+                $kekurangan[] = $itemStatuses[(int) $barangId];
             }
         }
 

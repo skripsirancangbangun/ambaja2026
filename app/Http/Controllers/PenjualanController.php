@@ -141,7 +141,7 @@ class PenjualanController extends Controller
 
     public function show(Penjualan $penjualan)
     {
-        $penjualan->load(['customer', 'gudang', 'creator', 'items.barang.satuan', 'items.barang.stokGudangs', 'invoicePenjualans']);
+        $penjualan->load(['customer', 'gudang', 'creator', 'items.barang.satuan', 'items.barang.stokGudangs', 'invoicePenjualans', 'suratJalans']);
         $stockStatus = $penjualan->evaluateStockAvailability();
 
         return view('penjualan.show', compact('penjualan', 'stockStatus'));

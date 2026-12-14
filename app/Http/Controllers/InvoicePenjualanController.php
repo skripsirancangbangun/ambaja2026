@@ -210,7 +210,8 @@ class InvoicePenjualanController extends Controller
         $suratJalans = SuratJalan::with([
             'customer:id,kode_customer,nama_customer',
             'gudang:id,nama_gudang',
-            'penjualan:id,nomor_penjualan,pajak_persen',
+            'penjualan:id,nomor_penjualan,pajak_persen,catatan,total',
+            'items.suratJalan:id,status',
             'items.barang.satuan:id,nama_satuan',
         ])
             ->whereIn('status', [
@@ -245,7 +246,8 @@ class InvoicePenjualanController extends Controller
             $selectedSuratJalan = SuratJalan::with([
                 'customer:id,kode_customer,nama_customer',
                 'gudang:id,nama_gudang',
-                'penjualan:id,nomor_penjualan,pajak_persen',
+                'penjualan:id,nomor_penjualan,pajak_persen,catatan,total',
+                'items.suratJalan:id,status',
                 'items.barang.satuan:id,nama_satuan',
             ])->find($request->surat_jalan_id);
 
@@ -275,7 +277,7 @@ class InvoicePenjualanController extends Controller
         $selectedPenjualan = null;
         $selectedSoStockStatus = null;
 
-        if ($request->filled('penjualan_id')) {
+        if (!$selectedSuratJalan && $request->filled('penjualan_id')) {
             $selectedPenjualan = Penjualan::with([
                 'customer',
                 'gudang',
@@ -300,6 +302,11 @@ class InvoicePenjualanController extends Controller
                 'items.barang.stokGudangs',
                 'items.barang.satuan',
             ])->find($selectedSuratJalan->penjualan_id);
+
+            if ($selectedPenjualan && !$penjualans->contains('id', $selectedPenjualan->id)) {
+                $selectedPenjualan->setAttribute('can_create_invoice', true);
+                $penjualans->prepend($selectedPenjualan);
+            }
         }
 
         $initialItems = [
@@ -429,7 +436,7 @@ class InvoicePenjualanController extends Controller
                 'required|array|min:1',
 
             'items.*.barang_id' =>
-                'required|distinct|exists:barangs,id',
+                'required|exists:barangs,id',
 
             'items.*.qty' =>
                 'required|numeric|min:0.01',
@@ -716,6 +723,20 @@ class InvoicePenjualanController extends Controller
             $subtotal = 0;
             $totalDiskonItem = 0;
 
+            $sjRemainingQtyByItemId = [];
+            $soRemainingQtyByItemId = [];
+
+            if ($sj) {
+                foreach ($sj->items as $sji) {
+                    $sjRemainingQtyByItemId[$sji->id] = $sji->getBillableQty();
+                }
+            }
+            if ($so) {
+                foreach ($so->items as $soi) {
+                    $soRemainingQtyByItemId[$soi->id] = max(0.0, round((float) $soi->qty - (float) ($soi->qty_terinvoice ?? 0), 4));
+                }
+            }
+
             foreach (
                 $validated['items']
                 as $item
@@ -748,23 +769,34 @@ class InvoicePenjualanController extends Controller
                 */
 
                 if ($sj) {
-                    $sjItem = $sj->items->where('barang_id', (int) $item['barang_id'])->first();
-                    $barang = $sjItem?->barang ?? Barang::find($item['barang_id']);
+                    $sjItemsMatching = $sj->items->where('barang_id', (int) $item['barang_id']);
+                    $barang = $sjItemsMatching->first()?->barang ?? Barang::find($item['barang_id']);
                     $namaBarang = $barang
                         ? $barang->kode_barang . ' - ' . $barang->nama_barang
                         : 'ID ' . $item['barang_id'];
 
-                    if (!$sjItem) {
+                    if ($sjItemsMatching->isEmpty()) {
                         throw new \RuntimeException(
                             "Barang '{$namaBarang}' tidak ada pada Surat Jalan #{$sj->nomor_surat_jalan}."
                         );
                     }
 
-                    $billableQty = $sjItem->getBillableQty();
-                    if ($qty > $billableQty + 0.001) {
+                    $billableTotal = round((float) $sjItemsMatching->sum(fn ($sji) => $sjRemainingQtyByItemId[$sji->id] ?? 0.0), 4);
+                    if ($qty > $billableTotal + 0.001) {
                         throw new \RuntimeException(
-                            "Qty invoice '{$namaBarang}' (" . number_format($qty, 2, ',', '.') . ") melebihi qty terkirim/ditagihkan pada Surat Jalan (" . number_format($billableQty, 2, ',', '.') . ")."
+                            "Qty invoice '{$namaBarang}' (" . number_format($qty, 2, ',', '.') . ") melebihi qty terkirim/ditagihkan pada Surat Jalan (" . number_format($billableTotal, 2, ',', '.') . ")."
                         );
+                    }
+
+                    $rem = $qty;
+                    foreach ($sjItemsMatching as $sji) {
+                        if ($rem <= 0.0001) {
+                            break;
+                        }
+                        $avail = $sjRemainingQtyByItemId[$sji->id] ?? 0.0;
+                        $take = min($rem, $avail);
+                        $sjRemainingQtyByItemId[$sji->id] = round($avail - $take, 4);
+                        $rem = round($rem - $take, 4);
                     }
                 } else {
                     $stokGudangObj = StokGudang::query()
@@ -840,32 +872,32 @@ class InvoicePenjualanController extends Controller
                 }
 
                 if ($so) {
-                    $soItem = $so
-                        ->items
-                        ->where(
-                            'barang_id',
-                            $item['barang_id']
-                        )
-                        ->first();
+                    $soItemsMatching = $so->items->where('barang_id', $item['barang_id']);
 
-                    if (!$soItem) {
+                    if ($soItemsMatching->isEmpty()) {
                         throw new \RuntimeException(
                             'Barang pada invoice tidak ditemukan dalam Sales Order #'
                             . $so->nomor_penjualan
                         );
                     }
 
-                    $sisaQtySO =
-                        (float) $soItem->qty
-                        - (float) ($soItem->qty_terinvoice ?? 0);
+                    $sisaQtySO = round((float) $soItemsMatching->sum(fn ($soi) => $soRemainingQtyByItemId[$soi->id] ?? 0.0), 4);
 
-                    if (
-                        $qty
-                        > $sisaQtySO
-                    ) {
+                    if ($qty > $sisaQtySO + 0.001) {
                         throw new \RuntimeException(
                             "Jumlah barang pada invoice ({$qty}) melebihi sisa yang belum ter-invoice pada Sales Order ({$sisaQtySO})."
                         );
+                    }
+
+                    $remSo = $qty;
+                    foreach ($soItemsMatching as $soi) {
+                        if ($remSo <= 0.0001) {
+                            break;
+                        }
+                        $avail = $soRemainingQtyByItemId[$soi->id] ?? 0.0;
+                        $take = min($remSo, $avail);
+                        $soRemainingQtyByItemId[$soi->id] = round($avail - $take, 4);
+                        $remSo = round($remSo - $take, 4);
                     }
                 }
 
@@ -1115,6 +1147,13 @@ class InvoicePenjualanController extends Controller
             |--------------------------------------------------------------------------
             */
 
+            $sjHppAllocByItemId = [];
+            if ($sj) {
+                foreach ($sj->items as $sji) {
+                    $sjHppAllocByItemId[$sji->id] = $sji->getBillableQty();
+                }
+            }
+
             foreach (
                 $validated['items']
                 as $item
@@ -1136,17 +1175,33 @@ class InvoicePenjualanController extends Controller
                     - $diskonItem;
 
                 if ($sj) {
-                    $sjItem = $sj->items->where('barang_id', $barangId)->first();
-                    if (!$sjItem) {
+                    $sjItemsMatching = $sj->items->where('barang_id', $barangId);
+                    if ($sjItemsMatching->isEmpty()) {
                         throw new \RuntimeException('Item Surat Jalan tidak ditemukan saat perhitungan HPP.');
                     }
 
-                    $hppSatuan = (float) $sjItem->hpp_satuan;
-                    if (abs($qty - (float) $sjItem->qty_dikirim) < 0.001) {
-                        $totalHpp = (float) $sjItem->total_hpp;
-                    } else {
-                        $totalHpp = round($qty * $hppSatuan, 2);
+                    $remHppQty = $qty;
+                    $totalHpp = 0.0;
+                    $weightedHpp = 0.0;
+                    foreach ($sjItemsMatching as $sji) {
+                        if ($remHppQty <= 0.0001) {
+                            break;
+                        }
+                        $avail = $sjHppAllocByItemId[$sji->id] ?? 0.0;
+                        if ($avail <= 0.0001) {
+                            continue;
+                        }
+                        $take = min($remHppQty, $avail);
+                        $sjHppAllocByItemId[$sji->id] = round($avail - $take, 4);
+                        $remHppQty = round($remHppQty - $take, 4);
+                        if (abs($take - (float) $sji->qty_dikirim) < 0.001) {
+                            $totalHpp += (float) $sji->total_hpp;
+                        } else {
+                            $totalHpp += round($take * (float) $sji->hpp_satuan, 2);
+                        }
                     }
+                    $totalHpp = round($totalHpp, 2);
+                    $hppSatuan = $qty > 0 ? round($totalHpp / $qty, 2) : 0.0;
                 } else {
                     /*
                     |--------------------------------------------------------------------------
@@ -1292,24 +1347,27 @@ class InvoicePenjualanController extends Controller
                 */
 
                 if ($so) {
-                    $soItem = $so
-                        ->items
-                        ->where(
-                            'barang_id',
-                            $barangId
-                        )
-                        ->first();
+                    $soItemsMatching = $so->items->where('barang_id', $barangId);
 
-                    if (!$soItem) {
+                    if ($soItemsMatching->isEmpty()) {
                         throw new \RuntimeException(
                             'Item Sales Order tidak ditemukan ketika memperbarui qty terinvoice.'
                         );
                     }
 
-                    $soItem->increment(
-                        'qty_terinvoice',
-                        $qty
-                    );
+                    $remInc = $qty;
+                    foreach ($soItemsMatching as $soItemRow) {
+                        if ($remInc <= 0.0001) {
+                            break;
+                        }
+                        $room = max(0.0, round((float) $soItemRow->qty - (float) ($soItemRow->qty_terinvoice ?? 0), 4));
+                        $take = min($remInc, $room);
+                        if ($take > 0) {
+                            $soItemRow->increment('qty_terinvoice', $take);
+                            $soItemRow->qty_terinvoice = round((float) ($soItemRow->qty_terinvoice ?? 0) + $take, 2);
+                            $remInc = round($remInc - $take, 4);
+                        }
+                    }
                 }
             }
 
@@ -1911,42 +1969,23 @@ class InvoicePenjualanController extends Controller
                 |--------------------------------------------------------------------------
                 */
 
-                if (
-                    $invoice->penjualan_id
-                ) {
-                    $soItem = PenjualanItem::query()
-                        ->where(
-                            'penjualan_id',
-                            $invoice->penjualan_id
-                        )
-                        ->where(
-                            'barang_id',
-                            $item->barang_id
-                        )
+                if ($invoice->penjualan_id) {
+                    $soItems = PenjualanItem::query()
+                        ->where('penjualan_id', $invoice->penjualan_id)
+                        ->where('barang_id', $item->barang_id)
                         ->lockForUpdate()
-                        ->first();
+                        ->get();
 
-                    if ($soItem) {
-                        $qtyTerinvoice =
-                            (float) (
-                                $soItem->qty_terinvoice
-                                ?? 0
-                            );
-
-                        $jumlahKembali =
-                            min(
-                                $qtyTerinvoice,
-                                (float) $item->qty
-                            );
-
-                        if (
-                            $jumlahKembali
-                            > 0
-                        ) {
-                            $soItem->decrement(
-                                'qty_terinvoice',
-                                $jumlahKembali
-                            );
+                    $remBatal = (float) $item->qty;
+                    foreach ($soItems as $soItem) {
+                        if ($remBatal <= 0.0001) {
+                            break;
+                        }
+                        $qtyTerinvoice = (float) ($soItem->qty_terinvoice ?? 0);
+                        $jumlahKembali = min($qtyTerinvoice, $remBatal);
+                        if ($jumlahKembali > 0) {
+                            $soItem->decrement('qty_terinvoice', $jumlahKembali);
+                            $remBatal = round($remBatal - $jumlahKembali, 4);
                         }
                     }
                 }

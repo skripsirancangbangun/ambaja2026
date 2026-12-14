@@ -16,15 +16,18 @@
     $oldItemsConf = old('items', []);
     $konfItemsData = $suratJalan->items->map(function ($it) use ($oldItemsConf) {
         $oldRow = collect($oldItemsConf)->firstWhere('id', (string) $it->id);
+        $qtyDikirim = (float) $it->qty_dikirim;
         return [
             'id' => (string) $it->id,
             'nama_barang' => ($it->barang->kode_barang ?? '') . ' - ' . ($it->barang->nama_barang ?? '-'),
             'satuan' => $it->barang->satuan->nama_satuan ?? 'Unit',
-            'qty_dikirim' => (float) $it->qty_dikirim,
-            'qty_kembali' => (float) ($oldRow['qty_kembali'] ?? 0),
-            'perlakuan_kembali' => (string) ($oldRow['perlakuan_kembali'] ?? 'KEMBALI_GUDANG'),
+            'qty_dikirim' => $qtyDikirim,
+            'qty_diterima' => isset($oldRow['qty_diterima']) ? (float) $oldRow['qty_diterima'] : $qtyDikirim,
+            'qty_kembali_gudang' => (float) ($oldRow['qty_kembali_gudang'] ?? 0),
+            'qty_rusak' => (float) ($oldRow['qty_rusak'] ?? 0),
         ];
     })->values();
+    $defaultHasilKonfirmasi = (string) old('hasil_konfirmasi', 'TERKIRIM_SEMUA');
 @endphp
 
 <div class="mx-auto max-w-5xl space-y-6" x-data="{ showBatalModal: false }">
@@ -202,13 +205,24 @@
                         <th class="px-6 py-3 font-medium">Barang</th>
                         <th class="px-6 py-3 text-right font-medium">Qty Dikirim</th>
                         <th class="px-6 py-3 text-right font-medium">Qty Diterima</th>
-                        <th class="px-6 py-3 text-right font-medium">Qty Kembali</th>
-                        <th class="px-6 py-3 font-medium">Perlakuan Kembali</th>
+                        <th class="px-6 py-3 text-right font-medium">Kembali ke Gudang</th>
+                        <th class="px-6 py-3 text-right font-medium">Barang Rusak</th>
                         <th class="px-6 py-3 text-right font-medium">Nilai HPP</th>
                     </tr>
                 </thead>
                 <tbody class="divide-y divide-slate-100">
                     @foreach($suratJalan->items as $item)
+                        @php
+                            $qGudang = (float) ($item->qty_kembali_gudang ?? 0);
+                            $qRusak = (float) ($item->qty_rusak ?? 0);
+                            if ($qGudang <= 0 && $qRusak <= 0 && (float) $item->qty_kembali > 0) {
+                                if ($item->perlakuan_kembali === \App\Models\SuratJalanItem::PERLAKUAN_BARANG_RUSAK) {
+                                    $qRusak = (float) $item->qty_kembali;
+                                } else {
+                                    $qGudang = (float) $item->qty_kembali;
+                                }
+                            }
+                        @endphp
                         <tr>
                             <td class="px-6 py-4">
                                 <div class="font-semibold text-slate-800">{{ $item->barang->nama_barang ?? '-' }}</div>
@@ -217,20 +231,14 @@
                             <td class="px-6 py-4 text-right font-semibold text-slate-800">
                                 {{ number_format($item->qty_dikirim, 2, ',', '.') }} {{ $item->barang->satuan->nama_satuan ?? '' }}
                             </td>
-                            <td class="px-6 py-4 text-right text-emerald-700 font-medium">
+                            <td class="px-6 py-4 text-right font-medium text-emerald-700">
                                 {{ number_format($item->qty_diterima, 2, ',', '.') }}
                             </td>
-                            <td class="px-6 py-4 text-right text-rose-600 font-medium">
-                                {{ number_format($item->qty_kembali, 2, ',', '.') }}
+                            <td class="px-6 py-4 text-right font-medium text-[#0F8B8D]">
+                                {{ number_format($qGudang, 2, ',', '.') }}
                             </td>
-                            <td class="px-6 py-4 text-xs">
-                                @if($item->perlakuan_kembali === \App\Models\SuratJalanItem::PERLAKUAN_KEMBALI_GUDANG)
-                                    <span class="inline-flex rounded-full bg-teal-50 px-2.5 py-1 font-medium text-[#0F8B8D]">Kembali ke Gudang</span>
-                                @elseif($item->perlakuan_kembali === \App\Models\SuratJalanItem::PERLAKUAN_BARANG_RUSAK)
-                                    <span class="inline-flex rounded-full bg-rose-50 px-2.5 py-1 font-medium text-rose-700">Barang Rusak</span>
-                                @else
-                                    <span class="text-slate-400">-</span>
-                                @endif
+                            <td class="px-6 py-4 text-right font-medium text-rose-600">
+                                {{ number_format($qRusak, 2, ',', '.') }}
                             </td>
                             <td class="px-6 py-4 text-right text-slate-700">
                                 Rp {{ number_format($item->total_hpp, 0, ',', '.') }}
@@ -246,20 +254,7 @@
     @if($suratJalan->status === \App\Models\SuratJalan::STATUS_DALAM_PENGIRIMAN)
         <div
             class="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm"
-            x-data="{
-                hasil: @json(old('hasil_konfirmasi', 'TERKIRIM_SEMUA')),
-                items: @json($konfItemsData),
-                hasActiveInvoice: {{ $hasActiveInvoice ? 'true' : 'false' }},
-                setDikembalikan() {
-                    this.hasil = 'DIKEMBALIKAN';
-                },
-                getQtyDiterima(it) {
-                    if (this.hasil === 'TERKIRIM_SEMUA') return it.qty_dikirim;
-                    if (this.hasil === 'DIKEMBALIKAN') return 0;
-                    const rem = parseFloat(it.qty_dikirim) - parseFloat(it.qty_kembali || 0);
-                    return rem > 0 ? rem : 0;
-                }
-            }"
+            x-data="konfirmasiPengirimanForm()"
         >
             <h3 class="text-base font-semibold text-[#15235F]">Konfirmasi Barang Sudah Terkirim</h3>
             <p class="mt-1 text-xs text-slate-500">
@@ -272,12 +267,12 @@
                 </div>
             @endif
 
-            <form action="{{ route('surat-jalan.konfirmasi', $suratJalan) }}" method="POST" class="mt-5 space-y-5">
+            <form action="{{ route('surat-jalan.konfirmasi', $suratJalan) }}" method="POST" class="mt-5 space-y-5" @submit="handleConfirmSubmit($event)">
                 @csrf
 
                 <div class="grid grid-cols-1 gap-3 md:grid-cols-3">
                     <label class="flex cursor-pointer items-start gap-3 rounded-xl border p-4 transition" :class="hasil === 'TERKIRIM_SEMUA' ? 'border-[#32AAA6] bg-teal-50/40' : 'border-slate-200 bg-white'">
-                        <input type="radio" name="hasil_konfirmasi" value="TERKIRIM_SEMUA" x-model="hasil" class="mt-1 text-[#0F8B8D] focus:ring-[#32AAA6]">
+                        <input type="radio" name="hasil_konfirmasi" value="TERKIRIM_SEMUA" x-model="hasil" @change="onHasilChange()" class="mt-1 text-[#0F8B8D] focus:ring-[#32AAA6]">
                         <div>
                             <div class="text-sm font-semibold text-slate-800">Terkirim Semua</div>
                             <div class="mt-0.5 text-xs text-slate-500">Seluruh barang diterima baik oleh customer (Sampai Tujuan).</div>
@@ -285,15 +280,15 @@
                     </label>
 
                     <label class="flex items-start gap-3 rounded-xl border p-4 transition" :class="[hasActiveInvoice ? 'cursor-not-allowed bg-slate-50 opacity-60' : 'cursor-pointer', hasil === 'TERKIRIM_SEBAGIAN' ? 'border-[#32AAA6] bg-teal-50/40' : 'border-slate-200 bg-white']">
-                        <input type="radio" name="hasil_konfirmasi" value="TERKIRIM_SEBAGIAN" x-model="hasil" :disabled="hasActiveInvoice" class="mt-1 text-[#0F8B8D] focus:ring-[#32AAA6]">
+                        <input type="radio" name="hasil_konfirmasi" value="TERKIRIM_SEBAGIAN" x-model="hasil" @change="onHasilChange()" :disabled="hasActiveInvoice" class="mt-1 text-[#0F8B8D] focus:ring-[#32AAA6]">
                         <div>
                             <div class="text-sm font-semibold text-slate-800">Terkirim Sebagian</div>
-                            <div class="mt-0.5 text-xs text-slate-500">Sebagian diterima, sisa kembali ke gudang atau barang rusak.</div>
+                            <div class="mt-0.5 text-xs text-slate-500">Isi jumlah barang diterima, kembali ke gudang, dan barang rusak.</div>
                         </div>
                     </label>
 
                     <label class="flex items-start gap-3 rounded-xl border p-4 transition" :class="[hasActiveInvoice ? 'cursor-not-allowed bg-slate-50 opacity-60' : 'cursor-pointer', hasil === 'DIKEMBALIKAN' ? 'border-rose-400 bg-rose-50/40' : 'border-slate-200 bg-white']">
-                        <input type="radio" name="hasil_konfirmasi" value="DIKEMBALIKAN" x-model="hasil" :disabled="hasActiveInvoice" class="mt-1 text-rose-600 focus:ring-rose-500">
+                        <input type="radio" name="hasil_konfirmasi" value="DIKEMBALIKAN" x-model="hasil" @change="onHasilChange()" :disabled="hasActiveInvoice" class="mt-1 text-rose-600 focus:ring-rose-500">
                         <div>
                             <div class="text-sm font-semibold text-slate-800">Dikembalikan Semua</div>
                             <div class="mt-0.5 text-xs text-slate-500">Seluruh barang dikembalikan ke gudang atau dicatat rusak.</div>
@@ -316,10 +311,11 @@
                     </div>
                 </div>
 
-                {{-- DETAIL QTY KEMBALI & PERLAKUAN --}}
+                {{-- DETAIL QTY DITERIMA, KEMBALI KE GUDANG & BARANG RUSAK --}}
                 <div x-show="hasil === 'TERKIRIM_SEBAGIAN' || hasil === 'DIKEMBALIKAN'" x-cloak class="rounded-xl border border-slate-200 bg-slate-50 p-4">
-                    <h4 class="text-xs font-semibold uppercase tracking-wider text-slate-700">Rincian Barang Kembali / Rusak</h4>
+                    <h4 class="text-xs font-semibold uppercase tracking-wider text-slate-700">Rincian Barang Diterima, Kembali ke Gudang &amp; Barang Rusak</h4>
                     <p class="mt-1 text-xs text-slate-500">
+                        Pastikan jumlah <strong>Diterima + Kembali ke Gudang + Barang Rusak</strong> sama dengan <strong>Qty Dikirim</strong>.
                         <strong>Kembali ke Gudang:</strong> menambah stok gudang asal &rarr; Jurnal Debit Persediaan / Kredit Barang dalam Perjalanan.
                         <strong>Barang Rusak:</strong> menambah stok Persediaan Rusak &rarr; Jurnal Debit Barang Rusak / Kredit Barang dalam Perjalanan.
                     </p>
@@ -330,9 +326,10 @@
                                 <tr>
                                     <th class="px-3 py-2">Barang</th>
                                     <th class="px-3 py-2 text-right">Qty Dikirim</th>
-                                    <th class="w-36 px-3 py-2 text-right">Qty Kembali</th>
-                                    <th class="px-3 py-2 text-right">Qty Diterima</th>
-                                    <th class="w-56 px-3 py-2">Perlakuan Barang Kembali</th>
+                                    <th class="w-36 px-3 py-2 text-right">Barang Diterima</th>
+                                    <th class="w-40 px-3 py-2 text-right">Kembali ke Gudang</th>
+                                    <th class="w-36 px-3 py-2 text-right">Barang Rusak</th>
+                                    <th class="w-32 px-3 py-2 text-center">Validasi</th>
                                 </tr>
                             </thead>
                             <tbody class="divide-y divide-slate-200">
@@ -342,7 +339,7 @@
                                             <input type="hidden" :name="`items[${idx}][id]`" :value="it.id">
                                             <span class="font-medium text-slate-800" x-text="it.nama_barang"></span>
                                         </td>
-                                        <td class="px-3 py-2.5 text-right text-slate-700" x-text="it.qty_dikirim + ' ' + it.satuan"></td>
+                                        <td class="px-3 py-2.5 text-right font-semibold text-slate-700" x-text="formatQty(it.qty_dikirim) + ' ' + it.satuan"></td>
                                         <td class="px-3 py-2.5">
                                             <template x-if="hasil === 'TERKIRIM_SEBAGIAN'">
                                                 <input
@@ -350,33 +347,60 @@
                                                     step="0.01"
                                                     min="0"
                                                     :max="it.qty_dikirim"
-                                                    :name="`items[${idx}][qty_kembali]`"
-                                                    x-model="it.qty_kembali"
-                                                    class="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-right text-sm focus:border-[#32AAA6] focus:outline-none"
+                                                    :name="`items[${idx}][qty_diterima]`"
+                                                    x-model.number="it.qty_diterima"
+                                                    class="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-right text-sm text-emerald-700 font-semibold focus:border-[#32AAA6] focus:outline-none"
                                                 >
                                             </template>
                                             <template x-if="hasil === 'DIKEMBALIKAN'">
                                                 <div>
-                                                    <input type="hidden" :name="`items[${idx}][qty_kembali]`" :value="it.qty_dikirim">
-                                                    <div class="text-right font-semibold text-rose-600" x-text="it.qty_dikirim"></div>
+                                                    <input type="hidden" :name="`items[${idx}][qty_diterima]`" value="0">
+                                                    <div class="text-right font-semibold text-slate-400">0</div>
                                                 </div>
                                             </template>
                                         </td>
-                                        <td class="px-3 py-2.5 text-right font-semibold text-emerald-700" x-text="getQtyDiterima(it)"></td>
                                         <td class="px-3 py-2.5">
-                                            <select
-                                                :name="`items[${idx}][perlakuan_kembali]`"
-                                                x-model="it.perlakuan_kembali"
-                                                :disabled="hasil === 'TERKIRIM_SEBAGIAN' && parseFloat(it.qty_kembali || 0) <= 0"
-                                                class="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs focus:border-[#32AAA6] focus:outline-none disabled:bg-slate-100 disabled:text-slate-400"
+                                            <input
+                                                type="number"
+                                                step="0.01"
+                                                min="0"
+                                                :max="it.qty_dikirim"
+                                                :name="`items[${idx}][qty_kembali_gudang]`"
+                                                x-model.number="it.qty_kembali_gudang"
+                                                class="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-right text-sm text-[#0F8B8D] font-semibold focus:border-[#32AAA6] focus:outline-none"
                                             >
-                                                <option value="KEMBALI_GUDANG">Kembali ke Gudang</option>
-                                                <option value="BARANG_RUSAK">Barang Rusak</option>
-                                            </select>
+                                        </td>
+                                        <td class="px-3 py-2.5">
+                                            <input
+                                                type="number"
+                                                step="0.01"
+                                                min="0"
+                                                :max="it.qty_dikirim"
+                                                :name="`items[${idx}][qty_rusak]`"
+                                                x-model.number="it.qty_rusak"
+                                                class="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-right text-sm text-rose-600 font-semibold focus:border-rose-400 focus:outline-none"
+                                            >
+                                        </td>
+                                        <td class="px-3 py-2.5 text-center text-xs">
+                                            <span
+                                                class="inline-flex rounded-full px-2.5 py-1 font-semibold"
+                                                :class="isRowValid(it) ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'"
+                                                x-text="isRowValid(it) ? 'Sesuai' : ('Total: ' + formatQty(getRowSum(it)))"
+                                            ></span>
                                         </td>
                                     </tr>
                                 </template>
                             </tbody>
+                            <tfoot x-show="items.length > 1" class="border-t-2 border-slate-300 bg-white text-xs font-bold text-slate-700">
+                                <tr>
+                                    <td class="px-3 py-2.5">Total (<span x-text="items.length"></span> produk)</td>
+                                    <td class="px-3 py-2.5 text-right" x-text="formatQty(getTotalDikirim())"></td>
+                                    <td class="px-3 py-2.5 text-right text-emerald-700" x-text="formatQty(getTotalDiterima())"></td>
+                                    <td class="px-3 py-2.5 text-right text-[#0F8B8D]" x-text="formatQty(getTotalKembaliGudang())"></td>
+                                    <td class="px-3 py-2.5 text-right text-rose-600" x-text="formatQty(getTotalRusak())"></td>
+                                    <td class="px-3 py-2.5 text-center">-</td>
+                                </tr>
+                            </tfoot>
                         </table>
                     </div>
                 </div>
@@ -385,7 +409,6 @@
                     <button
                         type="submit"
                         class="rounded-xl bg-[#0F8B8D] px-6 py-2.5 text-sm font-medium text-white shadow-sm transition hover:bg-[#0c7476]"
-                        onclick="return confirm('Simpan konfirmasi pengiriman Surat Jalan ini?')"
                     >
                         Simpan Konfirmasi Pengiriman
                     </button>
@@ -418,5 +441,94 @@
     </div>
 
 </div>
+
+@if($suratJalan->status === \App\Models\SuratJalan::STATUS_DALAM_PENGIRIMAN)
+<script>
+function konfirmasiPengirimanForm() {
+    return {
+        hasil: @json($defaultHasilKonfirmasi),
+        items: @json($konfItemsData),
+        hasActiveInvoice: {{ $hasActiveInvoice ? 'true' : 'false' }},
+
+        formatQty(val) {
+            const n = parseFloat(val || 0);
+            return Number.isInteger(n) ? n.toLocaleString('id-ID') : n.toLocaleString('id-ID', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+        },
+
+        onHasilChange() {
+            if (this.hasil === 'DIKEMBALIKAN') {
+                this.items.forEach(it => {
+                    const kembaliSum = parseFloat(it.qty_kembali_gudang || 0) + parseFloat(it.qty_rusak || 0);
+                    if (Math.abs(kembaliSum - parseFloat(it.qty_dikirim)) > 0.001) {
+                        it.qty_kembali_gudang = parseFloat(it.qty_dikirim);
+                        it.qty_rusak = 0;
+                    }
+                });
+            }
+        },
+
+        getRowSum(it) {
+            const diterima = this.hasil === 'DIKEMBALIKAN' ? 0 : parseFloat(it.qty_diterima || 0);
+            const gudang = parseFloat(it.qty_kembali_gudang || 0);
+            const rusak = parseFloat(it.qty_rusak || 0);
+            return Math.round((diterima + gudang + rusak) * 100) / 100;
+        },
+
+        isRowValid(it) {
+            return Math.abs(this.getRowSum(it) - parseFloat(it.qty_dikirim || 0)) <= 0.001;
+        },
+
+        getTotalDikirim() {
+            return this.items.reduce((s, it) => s + parseFloat(it.qty_dikirim || 0), 0);
+        },
+
+        getTotalDiterima() {
+            if (this.hasil === 'DIKEMBALIKAN') return 0;
+            return this.items.reduce((s, it) => s + parseFloat(it.qty_diterima || 0), 0);
+        },
+
+        getTotalKembaliGudang() {
+            return this.items.reduce((s, it) => s + parseFloat(it.qty_kembali_gudang || 0), 0);
+        },
+
+        getTotalRusak() {
+            return this.items.reduce((s, it) => s + parseFloat(it.qty_rusak || 0), 0);
+        },
+
+        handleConfirmSubmit(event) {
+            if (this.hasil === 'TERKIRIM_SEBAGIAN' || this.hasil === 'DIKEMBALIKAN') {
+                let totalKembali = 0;
+                let totalDiterima = 0;
+                for (let i = 0; i < this.items.length; i++) {
+                    const it = this.items[i];
+                    if (!this.isRowValid(it)) {
+                        alert(`Jumlah Barang Diterima + Kembali ke Gudang + Barang Rusak untuk "${it.nama_barang}" harus sama dengan Qty Dikirim (${it.qty_dikirim}).`);
+                        event.preventDefault();
+                        return;
+                    }
+                    totalKembali += parseFloat(it.qty_kembali_gudang || 0) + parseFloat(it.qty_rusak || 0);
+                    if (this.hasil === 'TERKIRIM_SEBAGIAN') {
+                        totalDiterima += parseFloat(it.qty_diterima || 0);
+                    }
+                }
+                if (this.hasil === 'TERKIRIM_SEBAGIAN' && totalKembali <= 0) {
+                    alert('Untuk status Terkirim Sebagian, minimal harus ada 1 barang dengan jumlah kembali ke gudang atau barang rusak > 0.');
+                    event.preventDefault();
+                    return;
+                }
+                if (this.hasil === 'TERKIRIM_SEBAGIAN' && totalDiterima <= 0) {
+                    alert('Jika seluruh barang kembali/rusak, pilih status Dikembalikan Semua.');
+                    event.preventDefault();
+                    return;
+                }
+            }
+            if (!confirm('Simpan konfirmasi pengiriman Surat Jalan ini?')) {
+                event.preventDefault();
+            }
+        }
+    };
+}
+</script>
+@endif
 
 @endsection

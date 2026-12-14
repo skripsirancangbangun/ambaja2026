@@ -98,8 +98,11 @@ class SuratJalanController extends Controller
 
         $selectedPenjualan = null;
         if ($request->filled('penjualan_id')) {
-            $selectedPenjualan = Penjualan::with(['customer', 'gudang', 'items.barang.satuan'])
+            $selectedPenjualan = Penjualan::with(['customer', 'gudang', 'items.barang.stokGudangs', 'items.barang.satuan'])
                 ->find($request->penjualan_id);
+            if ($selectedPenjualan && !$penjualans->contains('id', $selectedPenjualan->id)) {
+                $penjualans->prepend($selectedPenjualan);
+            }
         }
 
         $initialItems = [
@@ -163,7 +166,7 @@ class SuratJalanController extends Controller
             'telepon_supir' => 'nullable|string|max:50',
             'catatan' => 'nullable|string|max:1000',
             'items' => 'required|array|min:1',
-            'items.*.barang_id' => 'required|distinct|exists:barangs,id',
+            'items.*.barang_id' => 'required|exists:barangs,id',
             'items.*.qty_dikirim' => 'required|numeric|min:0.01',
             'items.*.harga_satuan' => 'nullable|numeric|min:0',
             'items.*.diskon' => 'nullable|numeric|min:0',
@@ -242,14 +245,16 @@ class SuratJalanController extends Controller
                 }
 
                 if ($so) {
-                    $soItem = $so->items->where('barang_id', $barangId)->first();
-                    if (!$soItem) {
+                    $soItems = $so->items->where('barang_id', $barangId);
+                    if ($soItems->isEmpty()) {
                         throw new \RuntimeException("Barang '{$barang->nama_barang}' tidak ada dalam Sales Order #{$so->nomor_penjualan}.");
                     }
-                    $sudahTerproses = max((float) ($soItem->qty_terkirim ?? 0), (float) ($soItem->qty_terinvoice ?? 0));
-                    $sisaSo = round((float) $soItem->qty - $sudahTerproses, 2);
-                    if ($qty > $sisaSo + 0.001) {
-                        throw new \RuntimeException("Qty kirim '{$barang->nama_barang}' ({$qty}) melebihi sisa SO ({$sisaSo}).");
+                    $sisaSoTotal = round((float) $soItems->sum(function ($it) {
+                        $sudahTerproses = max((float) ($it->qty_terkirim ?? 0), (float) ($it->qty_terinvoice ?? 0));
+                        return max(0.0, (float) $it->qty - $sudahTerproses);
+                    }), 2);
+                    if ($qty > $sisaSoTotal + 0.001) {
+                        throw new \RuntimeException("Qty kirim '{$barang->nama_barang}' ({$qty}) melebihi sisa SO ({$sisaSoTotal}).");
                     }
                 }
 
@@ -288,8 +293,21 @@ class SuratJalanController extends Controller
                     'catatan' => $item['catatan'] ?? null,
                 ]);
 
-                if ($so && isset($soItem)) {
-                    $soItem->increment('qty_terkirim', $qty);
+                if ($so) {
+                    $remToAlloc = $qty;
+                    foreach ($so->items->where('barang_id', $barangId) as $soItemRow) {
+                        if ($remToAlloc <= 0.0001) {
+                            break;
+                        }
+                        $sudahTerproses = max((float) ($soItemRow->qty_terkirim ?? 0), (float) ($soItemRow->qty_terinvoice ?? 0));
+                        $room = round(max(0.0, (float) $soItemRow->qty - $sudahTerproses), 2);
+                        $alloc = min($remToAlloc, $room);
+                        if ($alloc > 0) {
+                            $soItemRow->increment('qty_terkirim', $alloc);
+                            $soItemRow->qty_terkirim = round((float) ($soItemRow->qty_terkirim ?? 0) + $alloc, 2);
+                            $remToAlloc = round($remToAlloc - $alloc, 2);
+                        }
+                    }
                 }
             }
 
@@ -344,6 +362,9 @@ class SuratJalanController extends Controller
             'catatan_konfirmasi' => 'nullable|string|max:1000',
             'items' => 'nullable|array',
             'items.*.id' => 'nullable|exists:surat_jalan_items,id',
+            'items.*.qty_diterima' => 'nullable|numeric|min:0',
+            'items.*.qty_kembali_gudang' => 'nullable|numeric|min:0',
+            'items.*.qty_rusak' => 'nullable|numeric|min:0',
             'items.*.qty_kembali' => 'nullable|numeric|min:0',
             'items.*.perlakuan_kembali' => 'nullable|in:KEMBALI_GUDANG,BARANG_RUSAK',
         ]);
@@ -375,38 +396,82 @@ class SuratJalanController extends Controller
             $totalKembaliAll = 0.0;
 
             foreach ($sj->items as $sjItem) {
-                $qtyDikirim = (float) $sjItem->qty_dikirim;
+                $qtyDikirim = round((float) $sjItem->qty_dikirim, 2);
                 $rowInput = $inputItemsById->get($sjItem->id);
+                $namaBarang = $sjItem->barang?->nama_barang ?? ('Barang #' . $sjItem->barang_id);
 
                 if ($hasil === 'TERKIRIM_SEMUA') {
-                    $qtyKembali = 0.0;
                     $qtyDiterima = $qtyDikirim;
+                    $qtyKembaliGudang = 0.0;
+                    $qtyRusak = 0.0;
+                    $qtyKembali = 0.0;
                     $perlakuan = null;
                 } elseif ($hasil === 'DIKEMBALIKAN') {
-                    $qtyKembali = $qtyDikirim;
                     $qtyDiterima = 0.0;
-                    $perlakuan = $rowInput['perlakuan_kembali'] ?? null;
-                    if (!in_array($perlakuan, [SuratJalanItem::PERLAKUAN_KEMBALI_GUDANG, SuratJalanItem::PERLAKUAN_BARANG_RUSAK], true)) {
-                        throw new \RuntimeException("Pilih perlakuan barang kembali (Kembali ke Gudang atau Barang Rusak) untuk {$sjItem->barang?->nama_barang}.");
-                    }
-                } else {
-                    $qtyKembali = round((float) ($rowInput['qty_kembali'] ?? 0), 2);
-                    if ($qtyKembali < 0 || $qtyKembali > $qtyDikirim + 0.001) {
-                        throw new \RuntimeException("Qty kembali untuk {$sjItem->barang?->nama_barang} tidak boleh negatif atau melebihi qty dikirim ({$qtyDikirim}).");
-                    }
-                    $qtyDiterima = round(max(0.0, $qtyDikirim - $qtyKembali), 2);
-                    $perlakuan = null;
-                    if ($qtyKembali > 0) {
-                        $perlakuan = $rowInput['perlakuan_kembali'] ?? null;
-                        if (!in_array($perlakuan, [SuratJalanItem::PERLAKUAN_KEMBALI_GUDANG, SuratJalanItem::PERLAKUAN_BARANG_RUSAK], true)) {
-                            throw new \RuntimeException("Pilih perlakuan barang kembali (Kembali ke Gudang atau Barang Rusak) untuk {$sjItem->barang?->nama_barang}.");
+                    if (is_array($rowInput) && (array_key_exists('qty_kembali_gudang', $rowInput) || array_key_exists('qty_rusak', $rowInput))) {
+                        $qtyKembaliGudang = round((float) ($rowInput['qty_kembali_gudang'] ?? 0), 2);
+                        $qtyRusak = round((float) ($rowInput['qty_rusak'] ?? 0), 2);
+                    } else {
+                        $perlLegacy = $rowInput['perlakuan_kembali'] ?? null;
+                        if (!in_array($perlLegacy, [SuratJalanItem::PERLAKUAN_KEMBALI_GUDANG, SuratJalanItem::PERLAKUAN_BARANG_RUSAK], true)) {
+                            throw new \RuntimeException("Pilih perlakuan barang kembali (Kembali ke Gudang atau Barang Rusak) untuk {$namaBarang}.");
                         }
+                        $qtyKembaliGudang = $perlLegacy === SuratJalanItem::PERLAKUAN_KEMBALI_GUDANG ? $qtyDikirim : 0.0;
+                        $qtyRusak = $perlLegacy === SuratJalanItem::PERLAKUAN_BARANG_RUSAK ? $qtyDikirim : 0.0;
+                    }
+
+                    if ($qtyKembaliGudang < 0 || $qtyRusak < 0) {
+                        throw new \RuntimeException("Qty kembali/rusak untuk {$namaBarang} tidak boleh negatif.");
+                    }
+                    if (abs(($qtyKembaliGudang + $qtyRusak) - $qtyDikirim) > 0.001) {
+                        throw new \RuntimeException("Untuk {$namaBarang}, jumlah Kembali ke Gudang + Barang Rusak harus sama dengan Qty Dikirim ({$qtyDikirim}).");
+                    }
+
+                    $qtyKembali = $qtyDikirim;
+                    $perlakuan = ($qtyKembaliGudang > 0 && $qtyRusak > 0)
+                        ? SuratJalanItem::PERLAKUAN_CAMPURAN
+                        : ($qtyRusak > 0 ? SuratJalanItem::PERLAKUAN_BARANG_RUSAK : SuratJalanItem::PERLAKUAN_KEMBALI_GUDANG);
+                } else {
+                    if (is_array($rowInput) && (array_key_exists('qty_diterima', $rowInput) || array_key_exists('qty_kembali_gudang', $rowInput) || array_key_exists('qty_rusak', $rowInput))) {
+                        $qtyDiterima = round((float) ($rowInput['qty_diterima'] ?? 0), 2);
+                        $qtyKembaliGudang = round((float) ($rowInput['qty_kembali_gudang'] ?? 0), 2);
+                        $qtyRusak = round((float) ($rowInput['qty_rusak'] ?? 0), 2);
+                    } else {
+                        $qtyKembaliLegacy = round((float) ($rowInput['qty_kembali'] ?? 0), 2);
+                        $qtyDiterima = round(max(0.0, $qtyDikirim - $qtyKembaliLegacy), 2);
+                        $perlLegacy = $rowInput['perlakuan_kembali'] ?? null;
+                        $qtyKembaliGudang = ($qtyKembaliLegacy > 0 && $perlLegacy === SuratJalanItem::PERLAKUAN_KEMBALI_GUDANG) ? $qtyKembaliLegacy : 0.0;
+                        $qtyRusak = ($qtyKembaliLegacy > 0 && $perlLegacy === SuratJalanItem::PERLAKUAN_BARANG_RUSAK) ? $qtyKembaliLegacy : 0.0;
+                        if ($qtyKembaliLegacy > 0 && !in_array($perlLegacy, [SuratJalanItem::PERLAKUAN_KEMBALI_GUDANG, SuratJalanItem::PERLAKUAN_BARANG_RUSAK], true)) {
+                            throw new \RuntimeException("Pilih perlakuan barang kembali untuk {$namaBarang}.");
+                        }
+                    }
+
+                    if ($qtyDiterima < 0 || $qtyKembaliGudang < 0 || $qtyRusak < 0) {
+                        throw new \RuntimeException("Qty diterima, kembali ke gudang, atau rusak untuk {$namaBarang} tidak boleh negatif.");
+                    }
+
+                    $totalInput = round($qtyDiterima + $qtyKembaliGudang + $qtyRusak, 2);
+                    if (abs($totalInput - $qtyDikirim) > 0.001) {
+                        throw new \RuntimeException("Untuk {$namaBarang}, Qty Diterima + Kembali ke Gudang + Barang Rusak ({$totalInput}) harus sama dengan Qty Dikirim ({$qtyDikirim}).");
+                    }
+
+                    $qtyKembali = round($qtyKembaliGudang + $qtyRusak, 2);
+                    $perlakuan = null;
+                    if ($qtyKembaliGudang > 0 && $qtyRusak > 0) {
+                        $perlakuan = SuratJalanItem::PERLAKUAN_CAMPURAN;
+                    } elseif ($qtyRusak > 0) {
+                        $perlakuan = SuratJalanItem::PERLAKUAN_BARANG_RUSAK;
+                    } elseif ($qtyKembaliGudang > 0) {
+                        $perlakuan = SuratJalanItem::PERLAKUAN_KEMBALI_GUDANG;
                     }
                 }
 
                 $sjItem->update([
                     'qty_diterima' => $qtyDiterima,
                     'qty_kembali' => $qtyKembali,
+                    'qty_kembali_gudang' => $qtyKembaliGudang,
+                    'qty_rusak' => $qtyRusak,
                     'perlakuan_kembali' => $perlakuan,
                 ]);
 
@@ -415,42 +480,60 @@ class SuratJalanController extends Controller
 
                 if ($qtyKembali > 0) {
                     $hppSatuan = (float) $sjItem->hpp_satuan;
-                    $nilaiKembali = abs($qtyKembali - $qtyDikirim) < 0.001
-                        ? round((float) $sjItem->total_hpp, 2)
-                        : round($qtyKembali * $hppSatuan, 2);
+                    $nilaiKembaliGudang = $qtyKembaliGudang > 0
+                        ? (abs($qtyKembaliGudang - $qtyDikirim) < 0.001
+                            ? round((float) $sjItem->total_hpp, 2)
+                            : round($qtyKembaliGudang * $hppSatuan, 2))
+                        : 0.0;
 
-                    if ($perlakuan === SuratJalanItem::PERLAKUAN_KEMBALI_GUDANG) {
+                    if ($qtyRusak > 0) {
+                        $nilaiRusak = abs($qtyKembali - $qtyDikirim) < 0.001
+                            ? round((float) $sjItem->total_hpp - $nilaiKembaliGudang, 2)
+                            : round($qtyRusak * $hppSatuan, 2);
+                    } else {
+                        $nilaiRusak = 0.0;
+                    }
+
+                    if ($qtyKembaliGudang > 0) {
                         $inventoryService->stokMasuk(
                             (int) $sjItem->barang_id,
                             (int) $sj->gudang_id,
-                            $qtyKembali,
+                            $qtyKembaliGudang,
                             $hppSatuan,
                             'KEMBALI_SURAT_JALAN',
                             (int) $sj->id,
                             'Barang kembali ke gudang dari ' . $sj->nomor_surat_jalan,
                             'MASUK',
                             $validated['tanggal_diterima'],
-                            $nilaiKembali
+                            $nilaiKembaliGudang
                         );
-                    } else {
+                    }
+
+                    if ($qtyRusak > 0) {
                         $inventoryService->tambahPersediaanRusak(
                             (int) $sjItem->barang_id,
                             (int) $sj->gudang_id,
-                            $qtyKembali,
+                            $qtyRusak,
                             $hppSatuan,
                             (int) $sj->id,
                             'Barang rusak pengiriman ' . $sj->nomor_surat_jalan,
                             $validated['tanggal_diterima'],
-                            $nilaiKembali
+                            $nilaiRusak
                         );
                     }
 
                     if ($sj->penjualan_id && $sj->penjualan) {
-                        $soItem = $sj->penjualan->items->where('barang_id', $sjItem->barang_id)->first();
-                        if ($soItem && (float) $soItem->qty_terkirim > 0) {
-                            $decrementQty = min((float) $soItem->qty_terkirim, $qtyKembali);
-                            if ($decrementQty > 0) {
-                                $soItem->decrement('qty_terkirim', $decrementQty);
+                        $remToDec = $qtyKembali;
+                        foreach ($sj->penjualan->items->where('barang_id', $sjItem->barang_id) as $soItemRow) {
+                            if ($remToDec <= 0.0001) {
+                                break;
+                            }
+                            $terkirimNow = (float) ($soItemRow->qty_terkirim ?? 0);
+                            if ($terkirimNow > 0) {
+                                $decrementQty = min($terkirimNow, $remToDec);
+                                $soItemRow->decrement('qty_terkirim', $decrementQty);
+                                $soItemRow->qty_terkirim = round($terkirimNow - $decrementQty, 2);
+                                $remToDec = round($remToDec - $decrementQty, 2);
                             }
                         }
                     }
@@ -542,11 +625,17 @@ class SuratJalanController extends Controller
                 );
 
                 if ($sj->penjualan_id && $sj->penjualan) {
-                    $soItem = $sj->penjualan->items->where('barang_id', $item->barang_id)->first();
-                    if ($soItem && (float) $soItem->qty_terkirim > 0) {
-                        $dec = min((float) $soItem->qty_terkirim, (float) $item->qty_dikirim);
-                        if ($dec > 0) {
-                            $soItem->decrement('qty_terkirim', $dec);
+                    $remToDec = (float) $item->qty_dikirim;
+                    foreach ($sj->penjualan->items->where('barang_id', $item->barang_id) as $soItemRow) {
+                        if ($remToDec <= 0.0001) {
+                            break;
+                        }
+                        $terkirimNow = (float) ($soItemRow->qty_terkirim ?? 0);
+                        if ($terkirimNow > 0) {
+                            $dec = min($terkirimNow, $remToDec);
+                            $soItemRow->decrement('qty_terkirim', $dec);
+                            $soItemRow->qty_terkirim = round($terkirimNow - $dec, 2);
+                            $remToDec = round($remToDec - $dec, 2);
                         }
                     }
                 }

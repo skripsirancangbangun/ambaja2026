@@ -134,18 +134,20 @@
                         <button
                             type="button"
                             @click="switchToDirectSale()"
+                            :disabled="!!suratJalanId"
                             :class="(!penjualanId && !suratJalanId) ? 'border-[#0F8B8D] bg-teal-50 text-[#0F8B8D] ring-1 ring-[#0F8B8D]/30' : 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100'"
-                            class="rounded-xl border px-3 py-2 text-xs font-semibold transition text-center"
+                            class="rounded-xl border px-3 py-2 text-xs font-semibold transition text-center disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-400 disabled:opacity-60"
                         >
                             Penjualan Langsung
                         </button>
                         <button
                             type="button"
                             @click="openSoModal()"
+                            :disabled="!!suratJalanId"
                             :class="(penjualanId && !suratJalanId) ? 'border-[#15235F] bg-[#15235F] text-white' : 'border-slate-200 bg-slate-50 text-slate-600 hover:border-[#32AAA6] hover:bg-teal-50/40 hover:text-[#15235F]'"
-                            class="rounded-xl border px-3 py-2 text-xs font-semibold transition text-center"
+                            class="rounded-xl border px-3 py-2 text-xs font-semibold transition text-center disabled:cursor-not-allowed disabled:border-slate-200 disabled:bg-slate-100 disabled:text-slate-400 disabled:opacity-60"
                         >
-                            <span x-text="penjualanId ? 'SO Terpilih ⇄' : 'Pilih Nomor SO'"></span>
+                            <span x-text="suratJalanId ? (penjualanId ? 'SO Terpilih' : 'Tanpa SO') : (penjualanId ? 'SO Terpilih ⇄' : 'Pilih Nomor SO')"></span>
                         </button>
                     </div>
 
@@ -175,19 +177,26 @@
                         </div>
                     </template>
 
-                    <template x-if="!suratJalanId && penjualanId && getSelectedSo()">
+                    <template x-if="penjualanId && getSelectedSo()">
                         <div class="mt-2 flex items-center justify-between gap-2 rounded-xl border border-teal-200 bg-teal-50/60 px-3 py-2">
                             <div class="min-w-0">
                                 <div class="font-mono text-xs font-bold text-[#15235F]" x-text="getSelectedSo().nomor_penjualan"></div>
                                 <div class="truncate text-[11px] text-slate-600" x-text="formatRupiah(getSelectedSo().total || 0)"></div>
                             </div>
-                            <button
-                                type="button"
-                                @click="openSoModal()"
-                                class="shrink-0 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-[#15235F] hover:border-[#32AAA6]"
-                            >
-                                Ganti SO
-                            </button>
+                            <template x-if="!suratJalanId">
+                                <button
+                                    type="button"
+                                    @click="openSoModal()"
+                                    class="shrink-0 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-[#15235F] hover:border-[#32AAA6]"
+                                >
+                                    Ganti SO
+                                </button>
+                            </template>
+                            <template x-if="suratJalanId">
+                                <span class="shrink-0 rounded-md bg-slate-200/80 px-2 py-0.5 text-[10px] font-semibold text-slate-600">
+                                    Dari SJ
+                                </span>
+                            </template>
                         </div>
                     </template>
                 </div>
@@ -270,14 +279,14 @@
                         <span class="text-rose-500">*</span>
                     </label>
 
-                    <template x-if="suratJalanId">
+                    <template x-if="suratJalanId || (penjualanId && getSelectedSo()?.gudang_id)">
                         <input type="hidden" name="gudang_id" :value="gudangId">
                     </template>
 
                     <select
-                        :name="suratJalanId ? '' : 'gudang_id'"
+                        :name="(suratJalanId || (penjualanId && getSelectedSo()?.gudang_id)) ? '' : 'gudang_id'"
                         x-model="gudangId"
-                        :disabled="!!suratJalanId"
+                        :disabled="!!suratJalanId || !!(penjualanId && getSelectedSo()?.gudang_id)"
                         @change="onGudangChange()"
                         required
                         class="mt-2 w-full rounded-xl border border-slate-200 bg-slate-50 px-4 py-2.5 text-sm text-slate-800 focus:border-[#32AAA6] focus:bg-white focus:outline-none disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-600"
@@ -296,7 +305,7 @@
                         @endforeach
                     </select>
 
-                    <p class="mt-1 text-[11px] text-slate-400" x-text="suratJalanId ? 'Gudang terkunci sesuai Surat Jalan (stok sudah dipotong saat kirim).' : 'Stok barang akan dihitung berdasarkan gudang ini.'"></p>
+                    <p class="mt-1 text-[11px] text-slate-400" x-text="suratJalanId ? 'Gudang terkunci sesuai Surat Jalan (stok sudah dipotong saat kirim).' : ((penjualanId && getSelectedSo()?.gudang_id) ? 'Gudang terkunci sesuai Sales Order.' : 'Stok barang akan dihitung berdasarkan gudang ini.')"></p>
                 </div>
 
                 {{-- ================================================= --}}
@@ -388,10 +397,11 @@
 
                 <textarea
                     name="catatan"
+                    x-model="catatanInvoice"
                     rows="2"
                     placeholder="Keterangan transaksi invoice..."
                     class="mt-2 w-full rounded-xl border border-slate-200 bg-slate-50 px-4 py-2.5 text-sm text-slate-800 focus:border-[#32AAA6] focus:bg-white focus:outline-none"
-                >{{ old('catatan') }}</textarea>
+                >{{ old('catatan', $selectedSuratJalan->catatan ?? $selectedPenjualan->catatan ?? '') }}</textarea>
             </div>
 
         </div>
@@ -417,7 +427,8 @@
                 <button
                     type="button"
                     @click="addItem()"
-                    class="inline-flex items-center gap-1.5 rounded-xl bg-teal-50 px-4 py-2 text-xs font-semibold text-[#15235F] transition hover:bg-teal-100"
+                    :disabled="!!suratJalanId"
+                    class="inline-flex items-center gap-1.5 rounded-xl bg-teal-50 px-4 py-2 text-xs font-semibold text-[#15235F] transition hover:bg-teal-100 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-400"
                 >
                     + Tambah Baris
                 </button>
@@ -527,7 +538,8 @@
                                                 <button
                                                     type="button"
                                                     @click="openBarangModal(index)"
-                                                    class="shrink-0 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-[#15235F] hover:border-[#32AAA6] hover:bg-teal-50/40 transition"
+                                                    :disabled="!!suratJalanId"
+                                                    class="shrink-0 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-[#15235F] hover:border-[#32AAA6] hover:bg-teal-50/40 transition disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-400"
                                                 >
                                                     Ganti
                                                 </button>
@@ -598,10 +610,11 @@
                                         type="number"
                                         :name="`items[${index}][qty]`"
                                         x-model.number="item.qty"
+                                        :readonly="!!suratJalanId"
                                         min="0.01"
                                         step="any"
                                         required
-                                        class="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-800 focus:border-[#32AAA6] focus:bg-white focus:outline-none"
+                                        class="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-800 focus:border-[#32AAA6] focus:bg-white focus:outline-none read-only:cursor-not-allowed read-only:bg-slate-100"
                                         :class="
                                             !suratJalanId
                                             && item.barang_id
@@ -695,7 +708,7 @@
                                     <button
                                         type="button"
                                         @click="removeItem(index)"
-                                        x-show="items.length > 1"
+                                        x-show="items.length > 1 && !suratJalanId"
                                         class="text-rose-500 hover:text-rose-700"
                                         title="Hapus baris"
                                     >
@@ -975,13 +988,14 @@
                     <tbody class="divide-y divide-slate-100">
                         <template x-for="barang in getFilteredBarangs().slice(0, 60)" :key="barang.id">
                             <tr
-                                :class="(gudangId && getStokBarang(barang.id) > 0 && !isBarangUsedElsewhere(barang.id)) ? 'hover:bg-teal-50/40 cursor-pointer' : 'bg-slate-50/70 opacity-60 cursor-not-allowed select-none'"
-                                @click="(gudangId && getStokBarang(barang.id) > 0 && !isBarangUsedElsewhere(barang.id)) ? pilihBarang(barang) : null"
+                                :class="(gudangId && getStokBarang(barang.id) > 0) ? 'hover:bg-teal-50/40 cursor-pointer' : 'bg-slate-50/70 opacity-60 cursor-not-allowed select-none'"
+                                @click="(gudangId && getStokBarang(barang.id) > 0) ? pilihBarang(barang) : null"
                             >
                                 <td class="whitespace-nowrap px-3 py-2.5 font-mono text-xs font-semibold" :class="(gudangId && getStokBarang(barang.id) > 0) ? 'text-[#0F8B8D]' : 'text-slate-400'" x-text="barang.kode_barang"></td>
                                 <td class="px-3 py-2.5">
                                     <div class="text-xs font-semibold sm:text-sm" :class="(gudangId && getStokBarang(barang.id) > 0) ? 'text-slate-800' : 'text-slate-400'" x-text="barang.nama_barang"></div>
                                     <div class="text-[11px] text-slate-400" x-text="barang.kategori?.nama_kategori || 'Tanpa Kategori'"></div>
+                                    <span x-show="isBarangUsedElsewhere(barang.id)" class="mt-0.5 inline-block rounded bg-amber-50 px-1.5 py-0.5 text-[10px] font-medium text-amber-700">Sudah ada di baris lain</span>
                                 </td>
                                 <td class="px-3 py-2.5 text-xs text-slate-500">
                                     <span x-text="getSupplierNames(barang)"></span>
@@ -1006,12 +1020,7 @@
                                 </td>
                                 <td class="whitespace-nowrap px-3 py-2.5 text-right text-xs font-semibold sm:text-sm" :class="(gudangId && getStokBarang(barang.id) > 0) ? 'text-slate-800' : 'text-slate-400'" x-text="formatRupiah(barang.harga_jual || 0)"></td>
                                 <td class="px-3 py-2.5 text-center" @click.stop>
-                                    <template x-if="isBarangUsedElsewhere(barang.id)">
-                                        <span class="inline-flex items-center rounded-lg border border-slate-200 bg-slate-100 px-2.5 py-1 text-[11px] font-semibold text-slate-500">
-                                            Sudah Dipilih
-                                        </span>
-                                    </template>
-                                    <template x-if="!isBarangUsedElsewhere(barang.id) && gudangId && getStokBarang(barang.id) > 0">
+                                    <template x-if="gudangId && getStokBarang(barang.id) > 0">
                                         <button
                                             type="button"
                                             @click="pilihBarang(barang)"
@@ -1020,7 +1029,7 @@
                                             Pilih
                                         </button>
                                     </template>
-                                    <template x-if="!isBarangUsedElsewhere(barang.id) && (!gudangId || getStokBarang(barang.id) <= 0)">
+                                    <template x-if="!gudangId || getStokBarang(barang.id) <= 0">
                                         <button
                                             type="button"
                                             disabled
@@ -1453,10 +1462,7 @@ function invoiceForm() {
             @json(
                 (string) old(
                     'penjualan_id',
-                    request(
-                        'penjualan_id',
-                        $selectedSuratJalan->penjualan_id ?? ''
-                    )
+                    $selectedSuratJalan->penjualan_id ?? $selectedPenjualan->id ?? ''
                 )
             ),
 
@@ -1464,10 +1470,7 @@ function invoiceForm() {
             @json(
                 (string) old(
                     'surat_jalan_id',
-                    request(
-                        'surat_jalan_id',
-                        $selectedSuratJalan->id ?? ''
-                    )
+                    $selectedSuratJalan->id ?? ''
                 )
             ),
 
@@ -1492,6 +1495,14 @@ function invoiceForm() {
                 (float) old(
                     'pajak_persen',
                     $selectedPenjualan->pajak_persen ?? 0
+                )
+            ),
+
+        catatanInvoice:
+            @json(
+                (string) old(
+                    'catatan',
+                    $selectedSuratJalan->catatan ?? $selectedPenjualan->catatan ?? ''
                 )
             ),
 
@@ -1550,6 +1561,9 @@ function invoiceForm() {
         filterStatusSo: '',
 
         openSoModal() {
+            if (this.suratJalanId) {
+                return;
+            }
             this.searchSo = '';
             this.filterStatusSo = '';
             this.showSoModal = true;
@@ -1609,8 +1623,11 @@ function invoiceForm() {
             this.penjualanId = sj.penjualan_id ? String(sj.penjualan_id) : '';
             this.customerId = String(sj.customer_id || '');
             this.gudangId = String(sj.gudang_id || '');
+            this.catatanInvoice = sj.catatan || (sj.penjualan?.catatan || '');
             if (sj.penjualan?.pajak_persen !== undefined && sj.penjualan?.pajak_persen !== null) {
                 this.pajakPersen = parseFloat(sj.penjualan.pajak_persen || 0);
+            } else {
+                this.pajakPersen = 0;
             }
             if (Array.isArray(sj.billable_items) && sj.billable_items.length > 0) {
                 this.items = sj.billable_items.map(it => ({
@@ -1625,15 +1642,23 @@ function invoiceForm() {
         },
 
         clearSj() {
-            this.switchToDirectSale();
+            this.resetToDirectSale();
         },
 
         switchToDirectSale() {
+            if (this.suratJalanId) {
+                return;
+            }
+            this.resetToDirectSale();
+        },
+
+        resetToDirectSale() {
             this.suratJalanId = '';
             this.penjualanId = '';
             this.customerId = '';
             this.gudangId = '';
             this.pajakPersen = 0;
+            this.catatanInvoice = '';
             this.items = [
                 {
                     barang_id: '',
@@ -1707,6 +1732,9 @@ function invoiceForm() {
         hanyaTersedia: false,
 
         openBarangModal(index) {
+            if (this.suratJalanId) {
+                return;
+            }
             this.activeItemIndex = index;
             this.searchBarang = '';
             this.filterKategori = '';
@@ -1727,7 +1755,7 @@ function invoiceForm() {
 
         getSelectedSo() {
             if (!this.penjualanId) return null;
-            return this.penjualansData[this.penjualanId] || null;
+            return this.penjualansData[this.penjualanId] || this.getSelectedSj()?.penjualan || null;
         },
 
         hasInsufficientSoStock() {
@@ -1738,10 +1766,6 @@ function invoiceForm() {
         pilihBarang(barang) {
             if (!this.gudangId) {
                 alert('Silakan pilih Gudang terlebih dahulu.');
-                return;
-            }
-            if (this.isBarangUsedElsewhere(barang.id)) {
-                alert(`Barang "${barang.nama_barang}" sudah dipilih pada baris lain.`);
                 return;
             }
             const stok = this.getStokBarang(barang.id);
@@ -1812,6 +1836,9 @@ function invoiceForm() {
         */
 
         addItem() {
+            if (this.suratJalanId) {
+                return;
+            }
             this.items.push({
                 barang_id: '',
                 qty: 1,
@@ -1828,6 +1855,9 @@ function invoiceForm() {
         */
 
         removeItem(index) {
+            if (this.suratJalanId) {
+                return;
+            }
             if (
                 this.items.length
                 <= 1
@@ -2058,6 +2088,10 @@ function invoiceForm() {
                     so.pajak_persen
                     || 0
                 );
+
+            this.catatanInvoice =
+                so.catatan
+                || '';
 
             /*
             |--------------------------------------------------------------------------
@@ -2447,6 +2481,7 @@ function invoiceForm() {
                 return;
             }
 
+            const totalsByBarang = {};
             for (let i = 0; i < this.items.length; i++) {
                 const item = this.items[i];
                 if (!item.barang_id) {
@@ -2454,11 +2489,15 @@ function invoiceForm() {
                     alert(`Baris ke-${i + 1} belum memilih barang.`);
                     return;
                 }
+                const bid = String(item.barang_id);
+                totalsByBarang[bid] = (totalsByBarang[bid] || 0) + parseFloat(item.qty || 0);
+            }
 
-                if (!this.suratJalanId) {
-                    const stok = this.getStokBarang(item.barang_id);
-                    const b = this.barangsData[item.barang_id];
-                    const nama = b ? b.nama_barang : ('Barang #' + item.barang_id);
+            if (!this.suratJalanId) {
+                for (const [bid, totalQty] of Object.entries(totalsByBarang)) {
+                    const stok = this.getStokBarang(bid);
+                    const b = this.barangsData[bid];
+                    const nama = b ? b.nama_barang : ('Barang #' + bid);
 
                     if (stok <= 0) {
                         e.preventDefault();
@@ -2466,10 +2505,9 @@ function invoiceForm() {
                         return;
                     }
 
-                    const qty = parseFloat(item.qty || 0);
-                    if (qty > stok) {
+                    if (totalQty > stok + 0.001) {
                         e.preventDefault();
-                        alert(`Kuantitas untuk "${nama}" (${qty}) melebihi stok yang tersedia (${stok}).`);
+                        alert(`Total kuantitas untuk "${nama}" (${totalQty}) melebihi stok yang tersedia (${stok}).`);
                         return;
                     }
                 }
